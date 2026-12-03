@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">Alifia Station</string>
+    <string name="app_version_tag">v1.2.0</string>
+    <string name="nav_beranda">Beranda</string>
+    <string name="nav_kasir">Kasir</string>
+    <string name="nav_stok">Stok</string>
+    <string name="nav_buku_kas">Buku Kas</string>
+    <string name="nav_menu">Menu</string>
+    <string name="cd_app_logo">Logo Alifia Station</string>
+    <string name="cd_monitor_status">Status monitor rental</string>
+    <string name="cd_add_product">Tambah produk baru</string>
+    <string name="cd_cart_button">Buka keranjang kasir</string>
+    <string name="cd_sync_now">Sinkronisasi sekarang</string>
+</resources>
