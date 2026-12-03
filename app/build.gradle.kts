@@ -16,8 +16,11 @@ android {
     applicationId = "com.aistudio.alifiastation.rn8k2v"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    // Di GitHub Actions, nomor build otomatis jadi versionCode supaya tiap rilis lebih baru dari
+    // sebelumnya (dipakai fitur Cek Update). Build lokal / AI Studio tetap versionCode 1.
+    val ciBuildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+    versionCode = ciBuildNumber ?: 1
+    versionName = if (ciBuildNumber != null) "1.0.$ciBuildNumber" else "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

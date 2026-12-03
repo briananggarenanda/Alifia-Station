@@ -1,8 +1,7 @@
 name: Build Alifia Station APK
 
+# Duplikat dari build-apk.yml; dijadikan manual-only supaya tidak membuat APK kembar bertanda tangan acak.
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:

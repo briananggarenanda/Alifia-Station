@@ -87,6 +87,8 @@ import com.example.ui.theme.LocalAlifiaColors
 import com.example.ui.theme.MonoNumberLarge
 import com.example.ui.theme.MonoNumberMedium
 import com.example.ui.theme.MonoNumberSmall
+import com.example.util.PeriodReportCalculator
+import com.example.util.ReportPeriod
 import com.example.viewmodel.AlifiaUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -103,8 +105,10 @@ fun BukuKasScreen(
     modifier: Modifier = Modifier
 ) {
     val extra = LocalAlifiaColors.current
-    // 0 = Kas Aktif, 1 = Kasbon, 2 = Insight, 3 = Arsip
+    // 0 = Kas Aktif, 1 = Kasbon, 2 = Insight, 3 = Arsip, 4 = Rincian (harian/mingguan/bulanan)
     var activeTab by remember { mutableIntStateOf(0) }
+    var reportPeriod by remember { mutableStateOf(ReportPeriod.HARI) }
+    var selectedBucketStart by remember { mutableStateOf<Long?>(null) }
     var filterChip by remember { mutableStateOf("Semua") }
     var archiveSearch by remember { mutableStateOf("") }
     var showAddCashSheet by remember { mutableStateOf(false) }
@@ -115,12 +119,18 @@ fun BukuKasScreen(
             when (filterChip) {
                 "Pemasukan" -> tx.type == "INCOME"
                 "Pengeluaran" -> tx.type == "EXPENSE"
+                "Tukar Cash" -> tx.type == "EXCHANGE"
                 "Tunai" -> tx.paymentMethod == "TUNAI"
                 "QRIS" -> tx.paymentMethod == "QRIS"
                 "Belum dirinci" -> tx.category.equals("Belum dirinci", ignoreCase = true)
                 else -> true
             }
         }
+    }
+
+    // Hanya dihitung saat tab Rincian dibuka
+    val reportBuckets = remember(state.transactions, reportPeriod, activeTab) {
+        if (activeTab == 4) PeriodReportCalculator.build(state.transactions, reportPeriod) else emptyList()
     }
 
     val filteredArchive = remember(state.archiveEntries, archiveSearch) {
@@ -150,7 +160,8 @@ fun BukuKasScreen(
                     "Kas",
                     if (state.summary.unpaidKasbonCount > 0) "Kasbon (${state.summary.unpaidKasbonCount})" else "Kasbon",
                     "Statistik",
-                    "Arsip"
+                    "Arsip",
+                    "Rincian"
                 )
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     tabs.forEachIndexed { idx, label ->
@@ -224,6 +235,44 @@ fun BukuKasScreen(
                         }
                     }
 
+                    // Posisi uang menurut catatan (tunai di laci vs saldo QRIS), termasuk tukar cash
+                    item {
+                        AlifiaCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("Posisi Uang (menurut catatan)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text("Tunai di laci", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            FormatUtils.formatRupiah(state.summary.cashDrawerBalance),
+                                            style = MonoNumberMedium,
+                                            color = if (state.summary.cashDrawerBalance >= 0) extra.success else extra.danger
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text("Saldo QRIS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(FormatUtils.formatRupiah(state.summary.qrisBalance), style = MonoNumberMedium)
+                                    }
+                                }
+                                if (state.summary.exchangeCount > 0) {
+                                    Text(
+                                        text = "Tukar cash: ${state.summary.exchangeCount}x · ${FormatUtils.formatRupiah(state.summary.totalExchange)} (bukan omzet)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (state.summary.unitemizedCashIn > 0L || state.summary.unitemizedQrisIn > 0L || state.summary.unitemizedExpense > 0L) {
                         item {
                             Surface(
@@ -258,7 +307,7 @@ fun BukuKasScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf("Semua", "Pemasukan", "Pengeluaran", "Tunai", "QRIS", "Belum dirinci").forEach { chip ->
+                            listOf("Semua", "Pemasukan", "Pengeluaran", "Tukar Cash", "Tunai", "QRIS", "Belum dirinci").forEach { chip ->
                                 FilterChip(
                                     selected = filterChip == chip,
                                     onClick = { filterChip = chip },
@@ -270,7 +319,12 @@ fun BukuKasScreen(
 
                     items(filteredTx, key = { it.id }) { tx ->
                         val isExpense = tx.type == "EXPENSE"
-                        val amountColor = if (isExpense) extra.danger else extra.success
+                        val isExchange = tx.type == "EXCHANGE"
+                        val amountColor = when {
+                            isExchange -> MaterialTheme.colorScheme.primary
+                            isExpense -> extra.danger
+                            else -> extra.success
+                        }
 
                         AlifiaCard(
                             modifier = Modifier
@@ -299,7 +353,7 @@ fun BukuKasScreen(
                                     }
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "${if (isExpense) "-" else "+"}${FormatUtils.formatRupiah(tx.amount)}",
+                                        text = "${if (isExchange) "⇄ " else if (isExpense) "-" else "+"}${FormatUtils.formatRupiah(tx.amount)}",
                                         style = MonoNumberMedium,
                                         color = amountColor
                                     )
@@ -755,6 +809,20 @@ fun BukuKasScreen(
                     }
                 }
 
+                4 -> {
+                    rincianSection(
+                        buckets = reportBuckets,
+                        period = reportPeriod,
+                        onPeriodChange = {
+                            reportPeriod = it
+                            selectedBucketStart = null
+                        },
+                        selectedStartMillis = selectedBucketStart,
+                        onSelectBucket = { selectedBucketStart = it },
+                        onOpenTransaction = { correctingTx = it }
+                    )
+                }
+
                 else -> {
                     // ARSIP MABOEK v1.3
                     item {
@@ -859,6 +927,7 @@ fun BukuKasScreen(
             containerColor = MaterialTheme.colorScheme.surface
         ) {
             ManualCashEntrySheet(
+                cashDrawerBalance = state.summary.cashDrawerBalance,
                 onSave = { type, method, cat, title, note, amount ->
                     onRecordManualTx(type, method, cat, title, note, amount)
                     showAddCashSheet = false
@@ -892,6 +961,7 @@ fun BukuKasScreen(
 
 @Composable
 private fun ManualCashEntrySheet(
+    cashDrawerBalance: Long,
     onSave: (String, String, String, String, String, Long) -> Unit
 ) {
     var type by remember { mutableStateOf("INCOME") }
@@ -925,29 +995,45 @@ private fun ManualCashEntrySheet(
                 label = { Text("Pengeluaran") },
                 modifier = Modifier.weight(1f)
             )
+            FilterChip(
+                selected = type == "EXCHANGE",
+                onClick = { type = "EXCHANGE" },
+                label = { Text("Tukar Cash") },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("bukukas_type_exchange")
+            )
         }
 
-        PaymentMethodSelector(selected = paymentMethod, onSelect = { paymentMethod = it })
+        if (type == "EXCHANGE") {
+            Text(
+                text = "Customer transfer (QRIS) ke kita, lalu ambil uang tunai dari laci. Tidak dihitung sebagai omzet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            PaymentMethodSelector(selected = paymentMethod, onSelect = { paymentMethod = it })
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf("Rental", "Kasir", "Operasional", "Belum dirinci").forEach { cat ->
-                FilterChip(
-                    selected = category == cat,
-                    onClick = { category = cat },
-                    label = { Text(cat) }
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("Rental", "Kasir", "Operasional", "Belum dirinci").forEach { cat ->
+                    FilterChip(
+                        selected = category == cat,
+                        onClick = { category = cat },
+                        label = { Text(cat) }
+                    )
+                }
             }
         }
 
         OutlinedTextField(
             value = amountText,
             onValueChange = { amountText = it.filter { c -> c.isDigit() } },
-            label = { Text("Nominal (Rp)") },
+            label = { Text(if (type == "EXCHANGE") "Nominal yang ditukar (Rp)" else "Nominal (Rp)") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
@@ -956,7 +1042,7 @@ private fun ManualCashEntrySheet(
         OutlinedTextField(
             value = title,
             onValueChange = { title = it },
-            label = { Text("Keterangan") },
+            label = { Text(if (type == "EXCHANGE") "Nama customer (opsional)" else "Keterangan") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp)
@@ -971,8 +1057,20 @@ private fun ManualCashEntrySheet(
         )
 
         val amount = amountText.toLongOrNull() ?: 0L
+        if (type == "EXCHANGE" && amount > cashDrawerBalance) {
+            Text(
+                text = "Perhatian: tunai tercatat di laci hanya ${FormatUtils.formatRupiah(cashDrawerBalance)}. Pastikan uang tunainya memang cukup.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
         Button(
-            onClick = { onSave(type, paymentMethod, category, title, note, amount) },
+            onClick = {
+                val finalTitle = if (type == "EXCHANGE") {
+                    if (title.isBlank()) "Tukar Cash" else "Tukar Cash - ${title.trim()}"
+                } else title
+                onSave(type, paymentMethod, category, finalTitle, note, amount)
+            },
             enabled = amount > 0L,
             modifier = Modifier
                 .fillMaxWidth()
@@ -1000,6 +1098,7 @@ private fun TransactionCorrectionSheet(
     var amountText by remember { mutableStateOf(tx.amount.toString()) }
     var reason by remember { mutableStateOf(tx.correctionReason) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    val isExchange = tx.type == "EXCHANGE"
 
     Column(
         modifier = Modifier
@@ -1016,35 +1115,43 @@ private fun TransactionCorrectionSheet(
             Text("Koreksi Transaksi", style = MaterialTheme.typography.headlineSmall)
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilterChip(
-                selected = type == "INCOME",
-                onClick = { type = "INCOME" },
-                label = { Text("Pemasukan") },
-                modifier = Modifier.weight(1f)
+        if (isExchange) {
+            Text(
+                text = "Tukar cash: QRIS masuk, tunai keluar. Tipe dan metode tidak bisa diubah, cukup koreksi nominal atau keterangan.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            FilterChip(
-                selected = type == "EXPENSE",
-                onClick = { type = "EXPENSE" },
-                label = { Text("Pengeluaran") },
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        PaymentMethodSelector(selected = paymentMethod, onSelect = { paymentMethod = it })
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf("Rental", "Kasir", "Rental + Kasir", "Pelunasan Kasbon", "Operasional", "Belum dirinci").forEach { cat ->
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilterChip(
-                    selected = category == cat,
-                    onClick = { category = cat },
-                    label = { Text(cat) }
+                    selected = type == "INCOME",
+                    onClick = { type = "INCOME" },
+                    label = { Text("Pemasukan") },
+                    modifier = Modifier.weight(1f)
                 )
+                FilterChip(
+                    selected = type == "EXPENSE",
+                    onClick = { type = "EXPENSE" },
+                    label = { Text("Pengeluaran") },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            PaymentMethodSelector(selected = paymentMethod, onSelect = { paymentMethod = it })
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("Rental", "Kasir", "Rental + Kasir", "Pelunasan Kasbon", "Operasional", "Belum dirinci").forEach { cat ->
+                    FilterChip(
+                        selected = category == cat,
+                        onClick = { category = cat },
+                        label = { Text(cat) }
+                    )
+                }
             }
         }
 

@@ -43,7 +43,7 @@ data class CashTransactionEntity(
     @PrimaryKey val id: String,
     val dateLabel: String,
     val timestampMillis: Long,
-    val type: String,          // "INCOME" or "EXPENSE"
+    val type: String,          // "INCOME", "EXPENSE", or "EXCHANGE" (tukar cash: QRIS masuk, tunai keluar, bukan omzet)
     val paymentMethod: String, // "TUNAI" or "QRIS"
     val category: String,      // "Rental", "Kasir", "Rental + Kasir", "Pelunasan Kasbon", "Operasional", "Belum dirinci"
     val title: String,
