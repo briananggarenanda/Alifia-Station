@@ -87,6 +87,9 @@ fun MenuScreen(
     onRequestRestoreJson: () -> Unit,
     onAddStarterData: () -> Unit,
     onSaveRentalRates: (Long, Long) -> Unit,
+    updateState: com.example.util.UpdateUiState,
+    onCheckUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val extra = LocalAlifiaColors.current
@@ -113,6 +116,10 @@ fun MenuScreen(
                 title = "Pengaturan",
                 subtitle = "Alifia Station v1.2.0 · ${state.settings.themeStyle.label}"
             )
+        }
+
+        item {
+            UpdateCard(state = updateState, onCheck = onCheckUpdate, onInstall = onInstallUpdate)
         }
 
         // 1. Gaya Tampilan (Minimalist UI, Rental Neon, Kasir Biru, Warung Hangat)

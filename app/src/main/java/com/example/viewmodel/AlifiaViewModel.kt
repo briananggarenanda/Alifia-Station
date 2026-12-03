@@ -30,8 +30,10 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import com.example.util.AppUpdater
 import com.example.util.PeriodReportCalculator
 import com.example.util.ReportPeriod
+import com.example.util.UpdateUiState
 import java.util.UUID
 import kotlin.math.ceil
 
@@ -108,6 +110,10 @@ class AlifiaViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    private val _updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+    val updateState: StateFlow<UpdateUiState> = _updateState.asStateFlow()
+    private var startupUpdateChecked = false
 
     private val _nowMillis = MutableStateFlow(System.currentTimeMillis())
     val nowMillis: StateFlow<Long> = _nowMillis.asStateFlow()
@@ -988,6 +994,59 @@ class AlifiaViewModel(application: Application) : AndroidViewModel(application) 
             postMessage(
                 "Tarif PS3 disimpan: 1 jam ${FormatUtils.formatRupiah(rate1Hour)} · 2 jam ${FormatUtils.formatRupiah(rate2Hours)}."
             )
+        }
+    }
+
+    // --- Cek & pasang update aplikasi (GitHub Releases) ---
+
+    /** Cek diam-diam sekali per peluncuran; hanya memunculkan dialog kalau ada versi baru. */
+    fun checkForUpdateOnStartup() {
+        if (startupUpdateChecked) return
+        startupUpdateChecked = true
+        checkForUpdate(silent = true)
+    }
+
+    fun checkForUpdate(silent: Boolean = false) {
+        val current = _updateState.value
+        if (current is UpdateUiState.Checking || current is UpdateUiState.Downloading) return
+        if (!silent) _updateState.value = UpdateUiState.Checking
+        viewModelScope.launch {
+            AppUpdater.fetchLatest()
+                .onSuccess { info ->
+                    val installed = AppUpdater.installedVersionCode(appContext)
+                    _updateState.value = when {
+                        info != null && info.versionCode > installed -> UpdateUiState.Available(info)
+                        silent -> UpdateUiState.Idle
+                        else -> UpdateUiState.UpToDate(AppUpdater.installedVersionName(appContext))
+                    }
+                }
+                .onFailure { e ->
+                    _updateState.value = if (silent) UpdateUiState.Idle
+                    else UpdateUiState.Error("Gagal cek update: ${e.localizedMessage ?: "tidak ada koneksi"}")
+                }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val info = when (val st = _updateState.value) {
+            is UpdateUiState.Available -> st.info
+            else -> return
+        }
+        if (!AppUpdater.canInstallPackages(appContext)) {
+            AppUpdater.openInstallPermissionSettings(appContext)
+            postMessage("Izinkan Alifia Station memasang aplikasi, lalu tekan Update lagi.")
+            return
+        }
+        _updateState.value = UpdateUiState.Downloading(info, 0)
+        viewModelScope.launch {
+            AppUpdater.download(appContext, info) { percent ->
+                _updateState.value = UpdateUiState.Downloading(info, percent)
+            }.onSuccess { apk ->
+                _updateState.value = UpdateUiState.Available(info)
+                AppUpdater.installApk(appContext, apk)
+            }.onFailure { e ->
+                _updateState.value = UpdateUiState.Error("Gagal mengunduh: ${e.localizedMessage ?: "koneksi terputus"}")
+            }
         }
     }
 

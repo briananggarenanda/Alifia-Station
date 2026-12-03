@@ -65,6 +65,8 @@ import com.example.ui.screens.BukuKasScreen
 import com.example.ui.screens.KasirScreen
 import com.example.ui.screens.MenuScreen
 import com.example.ui.screens.StokScreen
+import com.example.ui.screens.UpdateAvailableDialog
+import com.example.util.UpdateUiState
 import com.example.ui.theme.AlifiaStationTheme
 import com.example.viewmodel.AlifiaViewModel
 
@@ -90,6 +92,10 @@ fun AlifiaApp(
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    var dismissedUpdateCode by rememberSaveable { mutableStateOf(-1) }
+
+    LaunchedEffect(Unit) { viewModel.checkForUpdateOnStartup() }
 
     var currentTab by rememberSaveable { mutableStateOf(AlifiaTab.BERANDA) }
     var pendingExportJson by remember { mutableStateOf<String?>(null) }
@@ -317,12 +323,28 @@ fun AlifiaApp(
                                 },
                                 onAddStarterData = viewModel::addMissingStarterData,
                                 onSaveRentalRates = viewModel::savePs3Rates,
+                                updateState = updateState,
+                                onCheckUpdate = { viewModel.checkForUpdate() },
+                                onInstallUpdate = viewModel::downloadAndInstallUpdate,
                                 modifier = contentModifier
                             )
                         }
                     }
                 }
             }
+        }
+
+        val availableCode = when (val st = updateState) {
+            is UpdateUiState.Available -> st.info.versionCode
+            is UpdateUiState.Downloading -> st.info.versionCode
+            else -> -1
+        }
+        if (availableCode != -1 && availableCode != dismissedUpdateCode) {
+            UpdateAvailableDialog(
+                state = updateState,
+                onInstall = viewModel::downloadAndInstallUpdate,
+                onDismiss = { dismissedUpdateCode = availableCode }
+            )
         }
 
         if (pendingRestoreJson != null) {

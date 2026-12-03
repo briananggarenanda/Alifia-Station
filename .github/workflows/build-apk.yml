@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -25,20 +28,27 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Ensure debug keystore exists
+      # Kunci tanda tangan TETAP dari GitHub Secret DEBUG_KEYSTORE_BASE64, supaya setiap APK
+      # bisa menimpa APK sebelumnya tanpa uninstall. Jangan commit keystore ke repo.
+      - name: Prepare signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          IS_RELEASE_BRANCH: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
         run: |
-          if [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
-            else
-              keytool -genkeypair -v \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > debug.keystore
+          elif [ "$IS_RELEASE_BRANCH" = "true" ]; then
+            echo "::error::Secret DEBUG_KEYSTORE_BASE64 belum diisi. Build rilis dibatalkan supaya APK tidak bertanda tangan acak."
+            exit 1
+          else
+            echo "::warning::Secret DEBUG_KEYSTORE_BASE64 kosong, memakai kunci sementara (APK ini tidak bisa dipakai untuk update)."
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
 
       - name: Set up Gradle
@@ -59,3 +69,17 @@ jobs:
           name: Alifia-Station-APK
           path: app/build/outputs/apk/debug/Alifia-Station.apk
           retention-days: 30
+
+      # Rilis publik: dibaca oleh fitur "Cek Update" di dalam aplikasi (tag = build-<nomor>).
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          NOTES="$(git log -1 --pretty=%s)"
+          gh release create "build-${BUILD_NUMBER}" \
+            app/build/outputs/apk/debug/Alifia-Station.apk \
+            --title "Alifia Station 1.0.${BUILD_NUMBER}" \
+            --notes "${NOTES}" \
+            --latest
