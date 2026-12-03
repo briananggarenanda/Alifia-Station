@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import com.example.util.PeriodReportCalculator
+import com.example.util.ReportPeriod
 import java.util.UUID
 import kotlin.math.ceil
 
@@ -45,9 +47,17 @@ data class CashSummaryStats(
     val canteenRevenue: Long = 0L,
     val otherRevenue: Long = 0L,
     val unpaidKasbonTotal: Long = 0L,
-    val unpaidKasbonCount: Int = 0
+    val unpaidKasbonCount: Int = 0,
+    val cashExpense: Long = 0L,
+    val qrisExpense: Long = 0L,
+    val totalExchange: Long = 0L,
+    val exchangeCount: Int = 0
 ) {
     val totalIncome: Long get() = totalCashIn + totalQrisIn
+    /** Posisi tunai di laci menurut catatan: tunai masuk - pengeluaran tunai - tunai yang ditukarkan. */
+    val cashDrawerBalance: Long get() = totalCashIn - cashExpense - totalExchange
+    /** Posisi saldo QRIS menurut catatan: QRIS masuk - pengeluaran QRIS + transferan tukar cash. */
+    val qrisBalance: Long get() = totalQrisIn - qrisExpense + totalExchange
     val netBalance: Long get() = totalIncome - totalExpense
     val estimatedNetProfit: Long get() = totalIncome - totalCogs - totalExpense
 }
@@ -200,11 +210,20 @@ class AlifiaViewModel(application: Application) : AndroidViewModel(application) 
         var rentalRev = 0L
         var canteenRev = 0L
         var otherRev = 0L
+        var cashExpense = 0L
+        var qrisExpense = 0L
+        var exchangeTotal = 0L
+        var exchangeCount = 0
 
         transactions.forEach { tx ->
             val isUnitemized = tx.category.equals("Belum dirinci", ignoreCase = true)
-            if (tx.type == "EXPENSE") {
+            if (tx.type == "EXCHANGE") {
+                // Tukar cash: QRIS masuk, tunai keluar. Bukan omzet dan bukan pengeluaran.
+                exchangeTotal += tx.amount
+                exchangeCount++
+            } else if (tx.type == "EXPENSE") {
                 expense += tx.amount
+                if (tx.paymentMethod == "QRIS") qrisExpense += tx.amount else cashExpense += tx.amount
                 if (isUnitemized) unExp += tx.amount
             } else {
                 totalCogs += tx.costAmount
@@ -235,7 +254,11 @@ class AlifiaViewModel(application: Application) : AndroidViewModel(application) 
             canteenRevenue = canteenRev,
             otherRevenue = otherRev,
             unpaidKasbonTotal = unpaid.sumOf { it.amount },
-            unpaidKasbonCount = unpaid.size
+            unpaidKasbonCount = unpaid.size,
+            cashExpense = cashExpense,
+            qrisExpense = qrisExpense,
+            totalExchange = exchangeTotal,
+            exchangeCount = exchangeCount
         )
     }
 
@@ -275,7 +298,22 @@ class AlifiaViewModel(application: Application) : AndroidViewModel(application) 
 
     fun buildWhatsAppDailyRecap(): String {
         val s = uiState.value
-        val sum = s.summary
+        val today = PeriodReportCalculator
+            .build(s.transactions, ReportPeriod.HARI)
+            .first()
+        val sum = CashSummaryStats(
+            totalCashIn = today.cashIn,
+            totalQrisIn = today.qrisIn,
+            totalExpense = today.expense,
+            totalCogs = today.cogs,
+            rentalRevenue = today.rentalRevenue,
+            canteenRevenue = today.canteenRevenue,
+            otherRevenue = today.otherRevenue,
+            unpaidKasbonTotal = s.summary.unpaidKasbonTotal,
+            unpaidKasbonCount = s.summary.unpaidKasbonCount,
+            totalExchange = today.exchangeTotal,
+            exchangeCount = today.exchangeCount
+        )
         val topTv = s.insights.topMonitors.firstOrNull { it.totalRevenue > 0L }
         val topProd = s.insights.topProducts.firstOrNull()
         val peak = s.insights.peakHours.maxByOrNull { it.revenue }?.takeIf { it.revenue > 0L }
@@ -291,6 +329,9 @@ class AlifiaViewModel(application: Application) : AndroidViewModel(application) 
             appendLine("Saldo Kas   : ${FormatUtils.formatRupiah(sum.netBalance)}")
             appendLine("HPP Kantin  : ${FormatUtils.formatRupiah(sum.totalCogs)}")
             appendLine("Est. Profit : ${FormatUtils.formatRupiah(sum.estimatedNetProfit)}")
+            if (sum.exchangeCount > 0) {
+                appendLine("Tukar Cash  : ${sum.exchangeCount}x (${FormatUtils.formatRupiah(sum.totalExchange)})")
+            }
             if (sum.unpaidKasbonCount > 0) {
                 appendLine("Kasbon Aktif: ${sum.unpaidKasbonCount} org (${FormatUtils.formatRupiah(sum.unpaidKasbonTotal)})")
             }
@@ -862,6 +903,7 @@ class AlifiaViewModel(application: Application) : AndroidViewModel(application) 
         amount: Long
     ) {
         if (amount <= 0L) return
+        val isExchange = type == "EXCHANGE"
         viewModelScope.launch {
             val now = System.currentTimeMillis()
             repository.upsertTransaction(
@@ -870,14 +912,23 @@ class AlifiaViewModel(application: Application) : AndroidViewModel(application) 
                     dateLabel = FormatUtils.todayDateLabel(now),
                     timestampMillis = now,
                     type = type,
-                    paymentMethod = paymentMethod,
-                    category = category,
-                    title = title.trim().ifBlank { if (type == "EXPENSE") "Pengeluaran" else "Pemasukan" },
+                    paymentMethod = if (isExchange) "QRIS" else paymentMethod,
+                    category = if (isExchange) "Tukar Cash" else category,
+                    title = title.trim().ifBlank {
+                        when (type) {
+                            "EXPENSE" -> "Pengeluaran"
+                            "EXCHANGE" -> "Tukar Cash"
+                            else -> "Pemasukan"
+                        }
+                    },
                     note = note.trim(),
                     amount = amount
                 )
             )
-            postMessage("Catatan kas disimpan (${FormatUtils.formatRupiah(amount)}).")
+            postMessage(
+                if (type == "EXCHANGE") "Tukar cash ${FormatUtils.formatRupiah(amount)} dicatat."
+                else "Catatan kas disimpan (${FormatUtils.formatRupiah(amount)})."
+            )
         }
     }
 
