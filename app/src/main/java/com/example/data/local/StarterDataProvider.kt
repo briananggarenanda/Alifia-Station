@@ -92,12 +92,12 @@ object StarterDataProvider {
     )
 
     fun starterMonitors(): List<RentalMonitorEntity> = listOf(
-        RentalMonitorEntity(1, "TV 01", "PS4", 6000L),
-        RentalMonitorEntity(2, "TV 02", "PS4", 6000L),
-        RentalMonitorEntity(3, "TV 03", "PS4", 6000L),
-        RentalMonitorEntity(4, "TV 04", "PS4", 6000L),
-        RentalMonitorEntity(5, "TV 05", "PS5", 10000L),
-        RentalMonitorEntity(6, "TV 06", "PS5", 10000L)
+        RentalMonitorEntity(1, "TV 01", RentalPricing.DEFAULT_CONSOLE, RentalPricing.DEFAULT_RATE_1_HOUR),
+        RentalMonitorEntity(2, "TV 02", RentalPricing.DEFAULT_CONSOLE, RentalPricing.DEFAULT_RATE_1_HOUR),
+        RentalMonitorEntity(3, "TV 03", RentalPricing.DEFAULT_CONSOLE, RentalPricing.DEFAULT_RATE_1_HOUR),
+        RentalMonitorEntity(4, "TV 04", RentalPricing.DEFAULT_CONSOLE, RentalPricing.DEFAULT_RATE_1_HOUR),
+        RentalMonitorEntity(5, "TV 05", RentalPricing.DEFAULT_CONSOLE, RentalPricing.DEFAULT_RATE_1_HOUR),
+        RentalMonitorEntity(6, "TV 06", RentalPricing.DEFAULT_CONSOLE, RentalPricing.DEFAULT_RATE_1_HOUR)
     )
 
     fun starterCashSummary(): List<CashTransactionEntity> = listOf(
@@ -138,6 +138,48 @@ object StarterDataProvider {
             isStarterData = true
         )
     )
+}
+
+object RentalPricing {
+    const val DEFAULT_CONSOLE = "PS3"
+    const val DEFAULT_RATE_1_HOUR = 6000L
+    const val DEFAULT_RATE_2_HOURS = 10000L
+
+    /**
+     * Calculates PS3 rental fee using 2-hour bundle blocks (default Rp10.000 / 2 jam)
+     * plus hourly pro-rata for remaining minutes (default Rp6.000 / 1 jam, rounded up to Rp500),
+     * capping any sub-2-hour remainder at the 2-hour package price.
+     */
+    fun calculateFee(
+        durationMinutes: Int,
+        rate1Hour: Long = DEFAULT_RATE_1_HOUR,
+        rate2Hours: Long = DEFAULT_RATE_2_HOURS
+    ): Long {
+        if (durationMinutes <= 0) return 0L
+        val safe1h = rate1Hour.coerceAtLeast(1000L)
+        val safe2h = rate2Hours.coerceAtLeast(safe1h)
+
+        val twoHourBlocks = durationMinutes / 120
+        val remainingMinutes = durationMinutes % 120
+        val blockCost = twoHourBlocks * safe2h
+        val remainderCost = if (remainingMinutes == 0) {
+            0L
+        } else {
+            val raw = (remainingMinutes / 60.0) * safe1h
+            val rounded = (kotlin.math.ceil(raw / 500.0).toLong() * 500L).coerceAtLeast(1000L)
+            rounded.coerceAtMost(safe2h)
+        }
+        return (blockCost + remainderCost).coerceAtLeast(1000L)
+    }
+
+    fun calculateOpenFeeMillis(
+        elapsedMillis: Long,
+        rate1Hour: Long = DEFAULT_RATE_1_HOUR,
+        rate2Hours: Long = DEFAULT_RATE_2_HOURS
+    ): Long {
+        val elapsedMinutes = kotlin.math.ceil(elapsedMillis.coerceAtLeast(60_000L) / 60_000.0).toInt()
+        return calculateFee(elapsedMinutes, rate1Hour, rate2Hours)
+    }
 }
 
 object FormatUtils {

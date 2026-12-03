@@ -23,9 +23,9 @@ data class AppSettings(
     val lastSyncMillis: Long = 0L,
     val lastSyncStatus: String = "Belum disinkronkan",
     val starterSeeded: Boolean = false,
-    val ratePs3: Long = 4000L,
-    val ratePs4: Long = 6000L,
-    val ratePs5: Long = 10000L
+    val ps3PricingMigrated: Boolean = false,
+    val ratePs3: Long = 6000L,
+    val ratePs3TwoHours: Long = 10000L
 )
 
 class AppSettingsStore(private val context: Context) {
@@ -38,9 +38,9 @@ class AppSettingsStore(private val context: Context) {
         val LAST_SYNC_MILLIS = longPreferencesKey("last_sync_millis")
         val LAST_SYNC_STATUS = stringPreferencesKey("last_sync_status")
         val STARTER_SEEDED = booleanPreferencesKey("starter_seeded")
-        val RATE_PS3 = longPreferencesKey("rate_ps3")
-        val RATE_PS4 = longPreferencesKey("rate_ps4")
-        val RATE_PS5 = longPreferencesKey("rate_ps5")
+        val PS3_PRICING_MIGRATED = booleanPreferencesKey("ps3_pricing_migrated")
+        val RATE_PS3_1H = longPreferencesKey("rate_ps3_1h")
+        val RATE_PS3_2H = longPreferencesKey("rate_ps3_2h")
     }
 
     val settingsFlow: Flow<AppSettings> = context.alifiaDataStore.data.map { prefs ->
@@ -52,9 +52,9 @@ class AppSettingsStore(private val context: Context) {
             lastSyncMillis = prefs[Keys.LAST_SYNC_MILLIS] ?: 0L,
             lastSyncStatus = prefs[Keys.LAST_SYNC_STATUS] ?: "Belum disinkronkan",
             starterSeeded = prefs[Keys.STARTER_SEEDED] ?: false,
-            ratePs3 = prefs[Keys.RATE_PS3] ?: 4000L,
-            ratePs4 = prefs[Keys.RATE_PS4] ?: 6000L,
-            ratePs5 = prefs[Keys.RATE_PS5] ?: 10000L
+            ps3PricingMigrated = prefs[Keys.PS3_PRICING_MIGRATED] ?: false,
+            ratePs3 = prefs[Keys.RATE_PS3_1H] ?: 6000L,
+            ratePs3TwoHours = prefs[Keys.RATE_PS3_2H] ?: 10000L
         )
     }
 
@@ -81,11 +81,21 @@ class AppSettingsStore(private val context: Context) {
         context.alifiaDataStore.edit { it[Keys.STARTER_SEEDED] = true }
     }
 
-    suspend fun saveRentalRates(ps3: Long, ps4: Long, ps5: Long) {
+    suspend fun markPs3PricingMigrated() {
         context.alifiaDataStore.edit {
-            it[Keys.RATE_PS3] = ps3.coerceAtLeast(1000L)
-            it[Keys.RATE_PS4] = ps4.coerceAtLeast(1000L)
-            it[Keys.RATE_PS5] = ps5.coerceAtLeast(1000L)
+            it[Keys.PS3_PRICING_MIGRATED] = true
+            if (it[Keys.RATE_PS3_1H] == null) it[Keys.RATE_PS3_1H] = 6000L
+            if (it[Keys.RATE_PS3_2H] == null) it[Keys.RATE_PS3_2H] = 10000L
+        }
+    }
+
+    suspend fun savePs3Rates(rate1Hour: Long, rate2Hours: Long) {
+        val safe1h = rate1Hour.coerceAtLeast(1000L)
+        val safe2h = rate2Hours.coerceAtLeast(safe1h)
+        context.alifiaDataStore.edit {
+            it[Keys.RATE_PS3_1H] = safe1h
+            it[Keys.RATE_PS3_2H] = safe2h
+            it[Keys.PS3_PRICING_MIGRATED] = true
         }
     }
 }

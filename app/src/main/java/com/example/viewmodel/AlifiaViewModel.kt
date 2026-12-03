@@ -12,6 +12,7 @@ import com.example.data.local.KasbonEntity
 import com.example.data.local.MonitorOrderItem
 import com.example.data.local.ProductEntity
 import com.example.data.local.RentalMonitorEntity
+import com.example.data.local.RentalPricing
 import com.example.data.local.SyncEventEntity
 import com.example.data.prefs.AppSettings
 import com.example.data.prefs.AppSettingsStore
@@ -316,9 +317,13 @@ class AlifiaViewModel(application: Application) : AndroidViewModel(application) 
         if (!monitor.isActive || monitor.startTimeMillis <= 0L) return 0L
         if (monitor.isPrepaid) return monitor.prepaidAmount
         val elapsedMillis = (now - monitor.startTimeMillis).coerceAtLeast(60_000L)
-        val elapsedMinutes = elapsedMillis / 60_000.0
-        val rawCost = (elapsedMinutes / 60.0) * monitor.hourlyRate
-        return (ceil(rawCost / 500.0).toLong() * 500L).coerceAtLeast(1000L)
+        val settings = uiState.value.settings
+        val rate1h = monitor.hourlyRate.takeIf { it > 0L } ?: settings.ratePs3
+        return RentalPricing.calculateOpenFeeMillis(
+            elapsedMillis = elapsedMillis,
+            rate1Hour = rate1h,
+            rate2Hours = settings.ratePs3TwoHours
+        )
     }
 
     fun startMonitor(
@@ -331,16 +336,21 @@ class AlifiaViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         viewModelScope.launch {
             val now = System.currentTimeMillis()
+            val settings = uiState.value.settings
+            val activeRate1h = hourlyRate.takeIf { it > 0L } ?: settings.ratePs3
             val prepaidCost = if (isPrepaid) {
-                val raw = (durationMinutes / 60.0) * hourlyRate
-                (ceil(raw / 500.0).toLong() * 500L).coerceAtLeast(1000L)
+                RentalPricing.calculateFee(
+                    durationMinutes = durationMinutes,
+                    rate1Hour = activeRate1h,
+                    rate2Hours = settings.ratePs3TwoHours
+                )
             } else {
                 0L
             }
             repository.updateMonitor(
                 monitor.copy(
-                    consoleType = consoleType,
-                    hourlyRate = hourlyRate,
+                    consoleType = consoleType.ifBlank { RentalPricing.DEFAULT_CONSOLE },
+                    hourlyRate = activeRate1h,
                     isActive = true,
                     isPrepaid = isPrepaid,
                     customerName = customerName.trim(),
@@ -352,24 +362,35 @@ class AlifiaViewModel(application: Application) : AndroidViewModel(application) 
                     notifiedTimeUp = false
                 )
             )
-            postMessage("${monitor.name} aktif (${if (isPrepaid) "${durationMinutes} mnt" else "Open Billing"}).")
+            val label = if (isPrepaid) {
+                "${durationMinutes} mnt · ${FormatUtils.formatRupiah(prepaidCost)}"
+            } else {
+                "Open Billing"
+            }
+            postMessage("${monitor.name} aktif ($label).")
         }
     }
 
     fun extendMonitorTime(monitor: RentalMonitorEntity, extraMinutes: Int) {
         viewModelScope.launch {
-            val extraFee = (ceil((extraMinutes / 60.0) * monitor.hourlyRate / 500.0).toLong() * 500L)
-                .coerceAtLeast(500L)
+            val settings = uiState.value.settings
+            val rate1h = monitor.hourlyRate.takeIf { it > 0L } ?: settings.ratePs3
+            val newTotalMinutes = monitor.durationMinutes + extraMinutes
+            val newPrepaid = RentalPricing.calculateFee(
+                durationMinutes = newTotalMinutes,
+                rate1Hour = rate1h,
+                rate2Hours = settings.ratePs3TwoHours
+            )
             repository.updateMonitor(
                 monitor.copy(
                     isPrepaid = true,
-                    durationMinutes = monitor.durationMinutes + extraMinutes,
-                    prepaidAmount = monitor.prepaidAmount + extraFee,
+                    durationMinutes = newTotalMinutes,
+                    prepaidAmount = newPrepaid,
                     warnedFiveMin = false,
                     notifiedTimeUp = false
                 )
             )
-            postMessage("${monitor.name} ditambah +$extraMinutes menit.")
+            postMessage("${monitor.name} ditambah +$extraMinutes mnt (Total ${FormatUtils.formatRupiah(newPrepaid)}).")
         }
     }
 
@@ -910,10 +931,12 @@ class AlifiaViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun saveRentalRates(ps3: Long, ps4: Long, ps5: Long) {
+    fun savePs3Rates(rate1Hour: Long, rate2Hours: Long) {
         viewModelScope.launch {
-            repository.saveRentalRatesAndUpdateIdleMonitors(ps3, ps4, ps5)
-            postMessage("Tarif rental diperbarui.")
+            repository.savePs3RatesAndUpdateMonitors(rate1Hour, rate2Hours)
+            postMessage(
+                "Tarif PS3 disimpan: 1 jam ${FormatUtils.formatRupiah(rate1Hour)} · 2 jam ${FormatUtils.formatRupiah(rate2Hours)}."
+            )
         }
     }
 

@@ -241,7 +241,7 @@ object BackupJsonCodec {
                     RentalMonitorEntity(
                         monitorId = o.optInt("monitorId", i + 1),
                         name = o.optString("name", "TV 0${i + 1}"),
-                        consoleType = o.optString("consoleType", "PS4"),
+                        consoleType = o.optString("consoleType", "PS3"),
                         hourlyRate = o.optLong("hourlyRate", 6000L),
                         isActive = o.optBoolean("isActive", false),
                         isPrepaid = o.optBoolean("isPrepaid", true),

@@ -316,7 +316,7 @@ fun AlifiaApp(
                                     restoreJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                 },
                                 onAddStarterData = viewModel::addMissingStarterData,
-                                onSaveRentalRates = viewModel::saveRentalRates,
+                                onSaveRentalRates = viewModel::savePs3Rates,
                                 modifier = contentModifier
                             )
                         }

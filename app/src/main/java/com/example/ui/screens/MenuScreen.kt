@@ -67,6 +67,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.local.FormatUtils
+import com.example.data.local.RentalPricing
 import com.example.data.sync.GoogleSheetsSyncClient
 import com.example.ui.components.AlifiaCard
 import com.example.ui.components.SectionHeader
@@ -85,7 +86,7 @@ fun MenuScreen(
     onExportJson: () -> Unit,
     onRequestRestoreJson: () -> Unit,
     onAddStarterData: () -> Unit,
-    onSaveRentalRates: (Long, Long, Long) -> Unit,
+    onSaveRentalRates: (Long, Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val extra = LocalAlifiaColors.current
@@ -95,9 +96,8 @@ fun MenuScreen(
     var syncToken by remember(state.settings.syncToken) { mutableStateOf(state.settings.syncToken) }
     var showToken by remember { mutableStateOf(false) }
 
-    var ratePs3 by remember(state.settings.ratePs3) { mutableStateOf(state.settings.ratePs3.toString()) }
-    var ratePs4 by remember(state.settings.ratePs4) { mutableStateOf(state.settings.ratePs4.toString()) }
-    var ratePs5 by remember(state.settings.ratePs5) { mutableStateOf(state.settings.ratePs5.toString()) }
+    var ratePs3OneHour by remember(state.settings.ratePs3) { mutableStateOf(state.settings.ratePs3.toString()) }
+    var ratePs3TwoHours by remember(state.settings.ratePs3TwoHours) { mutableStateOf(state.settings.ratePs3TwoHours.toString()) }
 
     var showAppsScriptDialog by remember { mutableStateOf(false) }
     var showGuideDialog by remember { mutableStateOf(false) }
@@ -416,60 +416,83 @@ fun MenuScreen(
             }
         }
 
-        // 3. Pengaturan Tarif Rental Default
+        // 3. Pengaturan Tarif Rental PS3 (1 Jam & Paket 2 Jam)
         item {
+            val preview1h = ratePs3OneHour.toLongOrNull() ?: RentalPricing.DEFAULT_RATE_1_HOUR
+            val preview2h = ratePs3TwoHours.toLongOrNull() ?: RentalPricing.DEFAULT_RATE_2_HOURS
+            val preview3h = RentalPricing.calculateFee(180, preview1h, preview2h)
+            val preview4h = RentalPricing.calculateFee(240, preview1h, preview2h)
+
             AlifiaCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Rounded.SportsEsports, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("Tarif Rental per Jam", style = MaterialTheme.typography.titleMedium)
+                        Column {
+                            Text("Tarif Rental PS3", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Berlaku untuk seluruh 6 monitor (TV 01 – TV 06)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
-                            value = ratePs3,
-                            onValueChange = { ratePs3 = it.filter { c -> c.isDigit() } },
-                            label = { Text("PS3") },
+                            value = ratePs3OneHour,
+                            onValueChange = { ratePs3OneHour = it.filter { c -> c.isDigit() } },
+                            label = { Text("1 Jam (Rp)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("rate_ps3_1h_input"),
                             shape = RoundedCornerShape(12.dp)
                         )
                         OutlinedTextField(
-                            value = ratePs4,
-                            onValueChange = { ratePs4 = it.filter { c -> c.isDigit() } },
-                            label = { Text("PS4") },
+                            value = ratePs3TwoHours,
+                            onValueChange = { ratePs3TwoHours = it.filter { c -> c.isDigit() } },
+                            label = { Text("Paket 2 Jam (Rp)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("rate_ps3_2h_input"),
                             shape = RoundedCornerShape(12.dp)
                         )
-                        OutlinedTextField(
-                            value = ratePs5,
-                            onValueChange = { ratePs5 = it.filter { c -> c.isDigit() } },
-                            label = { Text("PS5") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(
+                            text = "Skema otomatis: 1j ${FormatUtils.formatRupiah(preview1h)} · 2j ${FormatUtils.formatRupiah(preview2h)} · 3j ${FormatUtils.formatRupiah(preview3h)} · 4j ${FormatUtils.formatRupiah(preview4h)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
                         )
                     }
                     FilledTonalButton(
                         onClick = {
                             onSaveRentalRates(
-                                ratePs3.toLongOrNull() ?: 4000L,
-                                ratePs4.toLongOrNull() ?: 6000L,
-                                ratePs5.toLongOrNull() ?: 10000L
+                                ratePs3OneHour.toLongOrNull() ?: RentalPricing.DEFAULT_RATE_1_HOUR,
+                                ratePs3TwoHours.toLongOrNull() ?: RentalPricing.DEFAULT_RATE_2_HOURS
                             )
                         },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("save_ps3_rates_button"),
+                        shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("Simpan Tarif Rental")
+                        Text("Simpan Tarif PS3")
                     }
                 }
             }

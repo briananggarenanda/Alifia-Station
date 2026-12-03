@@ -35,10 +35,22 @@ class AlifiaRepository(
 
     suspend fun ensureInitialized() {
         val existingMonitors = dao.getMonitorsSnapshot()
+        val settings = settingsStore.settingsFlow.first()
         if (existingMonitors.isEmpty()) {
             dao.insertMonitorsIfMissing(StarterDataProvider.starterMonitors())
+            settingsStore.markPs3PricingMigrated()
+        } else if (!settings.ps3PricingMigrated) {
+            // Migrate existing TV 01–TV 06 units to PS3 with Rp6.000/jam default
+            existingMonitors.forEach { mon ->
+                dao.upsertMonitor(
+                    mon.copy(
+                        consoleType = "PS3",
+                        hourlyRate = if (mon.isActive) mon.hourlyRate else settings.ratePs3
+                    )
+                )
+            }
+            settingsStore.markPs3PricingMigrated()
         }
-        val settings = settingsStore.settingsFlow.first()
         if (!settings.starterSeeded) {
             val existingProducts = dao.getProductsSnapshot()
             val existingTx = dao.getTransactionsSnapshot()
@@ -209,16 +221,18 @@ class AlifiaRepository(
     suspend fun setThemeStyle(style: AppThemeStyle) = settingsStore.setThemeStyle(style)
     suspend fun saveSyncConfig(url: String, token: String) = settingsStore.saveSyncConfig(url, token)
 
-    suspend fun saveRentalRatesAndUpdateIdleMonitors(ps3: Long, ps4: Long, ps5: Long) {
-        settingsStore.saveRentalRates(ps3, ps4, ps5)
+    suspend fun savePs3RatesAndUpdateMonitors(rate1Hour: Long, rate2Hours: Long) {
+        val safe1h = rate1Hour.coerceAtLeast(1000L)
+        val safe2h = rate2Hours.coerceAtLeast(safe1h)
+        settingsStore.savePs3Rates(safe1h, safe2h)
         val monitors = dao.getMonitorsSnapshot()
-        monitors.filter { !it.isActive }.forEach { mon ->
-            val updatedRate = when (mon.consoleType) {
-                "PS3" -> ps3
-                "PS5" -> ps5
-                else -> ps4
-            }
-            dao.upsertMonitor(mon.copy(hourlyRate = updatedRate))
+        monitors.forEach { mon ->
+            dao.upsertMonitor(
+                mon.copy(
+                    consoleType = "PS3",
+                    hourlyRate = if (mon.isActive) mon.hourlyRate else safe1h
+                )
+            )
         }
     }
 

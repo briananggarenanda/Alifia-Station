@@ -85,6 +85,7 @@ import com.example.data.local.FormatUtils
 import com.example.data.local.MonitorOrderItem
 import com.example.data.local.ProductEntity
 import com.example.data.local.RentalMonitorEntity
+import com.example.data.local.RentalPricing
 import com.example.data.sync.BackupJsonCodec
 import com.example.ui.components.AlifiaCard
 import com.example.ui.components.CheckoutPaymentSelector
@@ -340,11 +341,13 @@ fun BerandaScreen(
                 rowMonitors.forEach { monitor ->
                     MonitorGridCard(
                         monitor = monitor,
+                        rate1Hour = state.settings.ratePs3,
+                        rate2Hours = state.settings.ratePs3TwoHours,
                         nowMillis = nowMillis,
                         estimatedRentalFee = calculateOpenFee(monitor, nowMillis),
                         onClick = { selectedMonitorId = monitor.monitorId },
                         onQuickStart = { isPrepaid, mins ->
-                            onStartMonitor(monitor, monitor.consoleType, monitor.hourlyRate, isPrepaid, mins, "")
+                            onStartMonitor(monitor, RentalPricing.DEFAULT_CONSOLE, state.settings.ratePs3, isPrepaid, mins, "")
                         },
                         onQuickExtend = { extraMins ->
                             onExtendMonitor(monitor, extraMins)
@@ -375,8 +378,7 @@ fun BerandaScreen(
                 StartMonitorSheetContent(
                     monitor = selectedMonitor,
                     ratePs3 = state.settings.ratePs3,
-                    ratePs4 = state.settings.ratePs4,
-                    ratePs5 = state.settings.ratePs5,
+                    ratePs3TwoHours = state.settings.ratePs3TwoHours,
                     onStart = { console, rate, isPrepaid, mins, customer ->
                         onStartMonitor(selectedMonitor, console, rate, isPrepaid, mins, customer)
                         selectedMonitorId = null
@@ -424,6 +426,8 @@ fun BerandaScreen(
 @Composable
 private fun MonitorGridCard(
     monitor: RentalMonitorEntity,
+    rate1Hour: Long,
+    rate2Hours: Long,
     nowMillis: Long,
     estimatedRentalFee: Long,
     onClick: () -> Unit,
@@ -608,7 +612,7 @@ private fun MonitorGridCard(
                 }
             } else {
                 Text(
-                    text = "Siap · ${FormatUtils.formatRupiah(monitor.hourlyRate)}/jam",
+                    text = "1j ${FormatUtils.formatRupiah(rate1Hour)} · 2j ${FormatUtils.formatRupiah(rate2Hours)}",
                     style = MonoNumberSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -689,19 +693,17 @@ private fun QuickMiniPill(
 private fun StartMonitorSheetContent(
     monitor: RentalMonitorEntity,
     ratePs3: Long,
-    ratePs4: Long,
-    ratePs5: Long,
+    ratePs3TwoHours: Long,
     onStart: (String, Long, Boolean, Int, String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var consoleType by remember { mutableStateOf(monitor.consoleType) }
-    var hourlyRate by remember { mutableLongStateOf(monitor.hourlyRate) }
+    val consoleType = RentalPricing.DEFAULT_CONSOLE
     var isPrepaid by remember { mutableStateOf(true) }
     var durationMinutes by remember { mutableIntStateOf(60) }
     var customerName by remember { mutableStateOf("") }
 
     val previewFee = if (isPrepaid) {
-        (kotlin.math.ceil((durationMinutes / 60.0) * hourlyRate / 500.0).toLong() * 500L).coerceAtLeast(1000L)
+        RentalPricing.calculateFee(durationMinutes, ratePs3, ratePs3TwoHours)
     } else 0L
 
     Column(
@@ -717,37 +719,15 @@ private fun StartMonitorSheetContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
-                Text("Mulai ${monitor.name}", style = MaterialTheme.typography.headlineSmall)
+                Text("Mulai ${monitor.name} · $consoleType", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "Pilih konsol, mode billing, dan durasi",
+                    "1 Jam ${FormatUtils.formatRupiah(ratePs3)} · Paket 2 Jam ${FormatUtils.formatRupiah(ratePs3TwoHours)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             IconButton(onClick = onDismiss) {
                 Icon(Icons.Rounded.Close, contentDescription = "Tutup")
-            }
-        }
-
-        Text("Konsol & Tarif/Jam", style = MaterialTheme.typography.titleSmall)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf(
-                Triple("PS3", ratePs3, "PS3"),
-                Triple("PS4", ratePs4, "PS4"),
-                Triple("PS5", ratePs5, "PS5")
-            ).forEach { (type, rate, label) ->
-                FilterChip(
-                    selected = consoleType == type,
-                    onClick = {
-                        consoleType = type
-                        hourlyRate = rate
-                    },
-                    label = { Text("$label · ${FormatUtils.formatRupiah(rate)}", style = MonoNumberSmall) },
-                    modifier = Modifier.weight(1f)
-                )
             }
         }
 
@@ -771,16 +751,24 @@ private fun StartMonitorSheetContent(
         }
 
         if (isPrepaid) {
-            Text("Pilih Durasi", style = MaterialTheme.typography.titleSmall)
+            Text("Pilih Durasi ($consoleType)", style = MaterialTheme.typography.titleSmall)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf(30 to "30 Menit", 60 to "1 Jam", 120 to "2 Jam", 180 to "3 Jam", 300 to "5 Jam").forEach { (mins, label) ->
+                listOf(
+                    30 to "30 Mnt",
+                    60 to "1 Jam",
+                    120 to "2 Jam",
+                    180 to "3 Jam",
+                    240 to "4 Jam",
+                    300 to "5 Jam"
+                ).forEach { (mins, label) ->
+                    val fee = RentalPricing.calculateFee(mins, ratePs3, ratePs3TwoHours)
                     FilterChip(
                         selected = durationMinutes == mins,
                         onClick = { durationMinutes = mins },
-                        label = { Text(label) }
+                        label = { Text("$label · ${FormatUtils.formatRupiah(fee)}", style = MaterialTheme.typography.labelMedium) }
                     )
                 }
             }
@@ -807,11 +795,15 @@ private fun StartMonitorSheetContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isPrepaid) "Estimasi Biaya Paket" else "Tarif Open Billing",
+                    text = if (isPrepaid) "Total Paket PS3" else "Tarif Open Billing PS3",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Text(
-                    text = if (isPrepaid) FormatUtils.formatRupiah(previewFee) else "${FormatUtils.formatRupiah(hourlyRate)}/jam",
+                    text = if (isPrepaid) {
+                        FormatUtils.formatRupiah(previewFee)
+                    } else {
+                        "${FormatUtils.formatRupiah(ratePs3)}/j · 2j ${FormatUtils.formatRupiah(ratePs3TwoHours)}"
+                    },
                     style = MonoNumberMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -819,7 +811,7 @@ private fun StartMonitorSheetContent(
         }
 
         Button(
-            onClick = { onStart(consoleType, hourlyRate, isPrepaid, durationMinutes, customerName) },
+            onClick = { onStart(consoleType, ratePs3, isPrepaid, durationMinutes, customerName) },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp)
