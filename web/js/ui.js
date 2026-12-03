@@ -6,8 +6,8 @@
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const rp = C.formatRupiah;
 
-  const ui = { tab: 'home', kasTab: 'kas', period: 'HARI', selBucket: null, search: '', stokSearch: '', modalFn: null, kasirCat: 'Semua', showSettled: false };
-  const THEMES = { minimalis: ['Minimalist UI', '#1f2937'], neon: ['Rental Neon', '#0b0f1a'], biru: ['Kasir Biru', '#1e3a8a'], hangat: ['Warung Hangat', '#7c2d12'] };
+  const ui = { tab: 'home', kasTab: 'kas', period: 'HARI', stokFilter: 'Semua', kasFilter: 'Semua', selBucket: null, search: '', stokSearch: '', modalFn: null, kasirCat: 'Semua', showSettled: false };
+
   const NAV = [['home', '🎮', 'Beranda'], ['kasir', '🛒', 'Kasir'], ['stok', '📦', 'Stok'], ['kas', '📒', 'Buku Kas'], ['menu', '⚙️', 'Menu']];
   const CATS = ['Rental', 'Kasir', 'Lainnya', 'Belum dirinci'];
 
@@ -31,18 +31,37 @@
   const val = (id) => (($('#' + id) || {}).value || '').trim();
 
   // ---------- header & nav ----------
+  const IC = {
+    home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
+    kasir: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="3" width="10" height="5" rx="1"/><path d="M4 12h16l1 7H3z"/><path d="M8 15h.01M12 15h.01M16 15h.01"/></svg>',
+    stok: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11h14V8M10 12h4"/></svg>',
+    kas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6h12a2 2 0 0 1 2 2v12H8a2 2 0 0 1-2-2z"/><path d="M4 18V4h12"/></svg>',
+    menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>',
+    share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 10.5l6.8-4M8.6 13.5l6.8 4"/></svg>',
+    sync: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></svg>',
+    search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
+    edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>'
+  };
   function renderTop() {
     const st = S.sync;
-    const label = !Y.configured() ? 'Sync belum diatur' : st.state === 'syncing' ? 'Sinkron...' : st.state === 'ok' ? (S.meta.dirty ? 'Menunggu kirim' : 'Tersinkron ✓') :
-      st.state === 'offline' ? 'Offline' : st.state === 'error' ? 'Sync gagal' : st.state === 'conflict' ? 'Perlu keputusan' : (S.meta.dirty ? 'Belum terkirim' : 'Siap');
-    $('#top').innerHTML = '<h1>Alifia Station</h1><button class="sync ' + esc(st.state) + '" data-act="syncnow">' + esc(label) + '</button>';
-    const th = THEMES[S.settings.theme] || THEMES.minimalis;
-    document.body.dataset.theme = S.settings.theme in THEMES ? S.settings.theme : 'minimalis';
-    $('#themeColor').content = th[1];
+    const titles = {
+      home: ['Alifia Station', 'v1.0 · Rev ' + S.meta.revision + ' · Minimalist UI'],
+      kasir: ['Kasir', S.data.products.filter((p) => p.category !== 'Bahan Add-on').length + ' produk · Tunai, QRIS, Split, Kasbon'],
+      stok: ['Stok & SO', 'Ketuk angka stok untuk opname fisik · add-on otomatis potong bahan'],
+      kas: ['Statistik & Kas', 'Buku kas aktif, kasbon, analitik omzet, & arsip'],
+      menu: ['Pengaturan', 'Alifia Station Web v1.0 · Minimalist UI']
+    };
+    const t = S.meta.initialized ? titles[ui.tab] : ['Alifia Station', 'Setup awal'];
+    const state = !Y.configured() ? '' : st.state === 'idle' && S.meta.dirty ? 'syncing' : st.state;
+    $('#top').innerHTML = '<div class="ttl"><h1>' + esc(t[0]) + '</h1><p>' + esc(t[1]) + '</p></div>' +
+      (S.meta.initialized ? '<button class="rbtn" data-act="recap" aria-label="Rekap">' + IC.share + '</button>' : '') +
+      '<button class="rbtn" data-act="syncnow" aria-label="Sinkron">' + IC.sync + '<i class="' + esc(state) + '"></i></button>';
+    document.body.dataset.theme = 'minimalis';
+    $('#themeColor').content = '#f7f7f5';
   }
   function renderNav() {
     const unpaid = S.data.kasbonEntries.filter((k) => !k.isSettled).length;
-    $('#nav').innerHTML = NAV.map((n) => '<button class="' + (ui.tab === n[0] ? 'on' : '') + '" data-act="tab" data-v="' + n[0] + '"><b>' + n[1] + '</b>' + n[2] +
+    $('#nav').innerHTML = NAV.map((n) => '<button class="' + (ui.tab === n[0] ? 'on' : '') + '" data-act="tab" data-v="' + n[0] + '"><span class="ic">' + IC[n[0]] + '</span>' + n[2] +
       (n[0] === 'kas' && unpaid ? '<span class="badge">' + unpaid + '</span>' : '') + '</button>').join('');
   }
 
@@ -76,28 +95,41 @@
     const orders = C.parseOrders(m.ordersJson);
     const ot = orders.reduce((a, i) => a + C.orderSubtotal(i), 0);
     if (!m.isActive) {
-      return '<div class="card mon"><div class="row between"><div><b>' + esc(m.name) + '</b> <span class="pill">' + esc(m.consoleType) + '</span><div class="small muted">' + m.totalSessions + ' sesi · ' + rp(m.totalRevenue) + '</div></div>' +
-        '<button class="p" data-act="start" data-id="' + m.monitorId + '">Mulai</button></div></div>';
+      const r1 = m.hourlyRate > 0 ? m.hourlyRate : S.settings.ratePs3;
+      return '<div class="card mon"><div class="row between"><div class="nm"><span class="dot"></span><span data-act="start" data-id="' + m.monitorId + '">' + esc(m.name) + '</span></div><span class="pill">' + esc(m.consoleType) + '</span></div>' +
+        '<div class="rate">1j ' + rp(r1) + ' · 2j ' + rp(S.settings.ratePs3TwoHours) + '</div>' +
+        '<div class="qb"><button class="soft" data-act="qstart" data-id="' + m.monitorId + '" data-v="60">1j</button><button class="soft" data-act="qstart" data-id="' + m.monitorId + '" data-v="120">2j</button><button data-act="qstart" data-id="' + m.monitorId + '" data-v="open">Loss</button></div></div>';
     }
-    return '<div class="card mon ' + st.cls + '" data-mon="' + m.monitorId + '"><div class="row between"><div><b>' + esc(m.name) + '</b> <span class="pill in">AKTIF</span>' +
-      (m.customerName ? ' <span class="small">· ' + esc(m.customerName) + '</span>' : '') + '</div><div class="small muted">Mulai ' + C.timeOnly(m.startTimeMillis) + '</div></div>' +
+    return '<div class="card mon full ' + st.cls + '" data-mon="' + m.monitorId + '"><div class="row between"><div class="nm"><span class="dot g"></span>' + esc(m.name) +
+      (m.customerName ? ' <span class="small muted" style="font-weight:400">· ' + esc(m.customerName) + '</span>' : '') + '</div><span class="pill in">AKTIF · ' + C.timeOnly(m.startTimeMillis) + '</span></div>' +
       '<div class="timer" data-timer="' + m.monitorId + '">' + st.main + '</div><div class="small muted">' + esc(st.sub) + '</div>' +
-      '<div class="small" style="margin:4px 0 8px">Sewa <b data-fee="' + m.monitorId + '">' + rp(st.fee) + '</b>' + (ot ? ' · Pesanan <b>' + rp(ot) + '</b> (' + orders.length + ')' : '') + '</div>' +
+      '<div class="small" style="margin:6px 0 10px">Sewa <b data-fee="' + m.monitorId + '">' + rp(st.fee) + '</b>' + (ot ? ' · Pesanan <b>' + rp(ot) + '</b> (' + orders.length + ')' : '') + '</div>' +
       '<div class="chips"><button class="sm p" data-act="checkout" data-id="' + m.monitorId + '">Checkout</button>' +
-      '<button class="sm" data-act="extend" data-id="' + m.monitorId + '" data-v="30">+30m</button><button class="sm" data-act="extend" data-id="' + m.monitorId + '" data-v="60">+1j</button>' +
+      '<button class="sm soft" data-act="extend" data-id="' + m.monitorId + '" data-v="30">+30m</button><button class="sm soft" data-act="extend" data-id="' + m.monitorId + '" data-v="60">+1j</button>' +
       '<button class="sm" data-act="order" data-id="' + m.monitorId + '">+ Pesanan</button><button class="sm" data-act="move" data-id="' + m.monitorId + '">Pindah</button>' +
       '<button class="sm o" data-act="cancel" data-id="' + m.monitorId + '">Batal</button></div></div>';
   }
+  function spark(vals) {
+    const w = 300, h = 60, n = vals.length, max = Math.max.apply(null, vals.concat([1])), min = Math.min.apply(null, vals.concat([0]));
+    const pts = vals.map((v, i) => [i * (w / (n - 1)), h - 6 - ((v - min) / ((max - min) || 1)) * (h - 14)]);
+    let d = 'M' + pts[0][0] + ',' + pts[0][1];
+    for (let i = 1; i < n; i++) { const cx = (pts[i - 1][0] + pts[i][0]) / 2; d += ' C' + cx + ',' + pts[i - 1][1] + ' ' + cx + ',' + pts[i][1] + ' ' + pts[i][0] + ',' + pts[i][1]; }
+    return '<svg class="spark" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none"><defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b8dd6" stop-opacity=".25"/><stop offset="1" stop-color="#5b8dd6" stop-opacity="0"/></linearGradient></defs>' +
+      '<path d="' + d + ' L' + w + ',' + h + ' L0,' + h + ' Z" fill="url(#sg)"/><path d="' + d + '" fill="none" stroke="#5f8ac1" stroke-width="2.5" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>';
+  }
   function viewHome() {
     const now = Date.now();
-    const today = C.buildPeriods(S.data.transactions, 'HARI', now)[0];
     const sum = S.summary();
     const active = S.data.monitors.filter((m) => m.isActive).length;
-    return '<div class="card"><div class="row between"><h3 style="margin:0">Hari ini</h3><span class="small muted">' + esc(C.dateLabel(now)) + '</span></div>' +
-      '<div class="big">' + rp(today.omzet) + '</div><div class="small muted" style="margin-bottom:8px">Omzet · profit est. ' + rp(today.profit) + '</div>' +
-      '<div class="grid3"><div class="stat"><small>Tunai</small><b>' + rp(today.cashIn) + '</b></div><div class="stat"><small>QRIS</small><b>' + rp(today.qrisIn) + '</b></div><div class="stat"><small>Keluar</small><b>' + rp(today.expense) + '</b></div></div>' +
-      '<div class="grid2" style="margin-top:8px"><div class="stat"><small>Uang tunai di laci</small><b>' + rp(sum.cashDrawer) + '</b></div><div class="stat"><small>TV aktif</small><b>' + active + ' / ' + S.data.monitors.length + '</b></div></div></div>' +
-      S.data.monitors.map((m) => monCard(m, now)).join('');
+    const series = C.buildPeriods(S.data.transactions, 'HARI', now).slice().reverse().map((b) => b.netCash);
+    const nProd = S.data.products.filter((p) => p.category !== 'Bahan Add-on').length;
+    return '<div class="card"><div class="row between"><div class="small muted">Saldo Kas Bersih</div><span class="pill"><span class="dot' + (active ? ' g' : '') + '"></span> ' + active + '/' + S.data.monitors.length + ' Aktif</span></div>' +
+      '<div class="big" style="margin-top:4px">' + rp(sum.net) + '</div>' + spark(series) +
+      '<div class="grid3"><div><div class="small muted"><span class="dot g"></span> Tunai</div><b>' + rp(sum.cashIn) + '</b></div><div><div class="small muted"><span class="dot b"></span> QRIS</div><b>' + rp(sum.qrisIn) + '</b></div><div style="text-align:right"><div class="small muted"><span class="dot r"></span> Keluar</div><b>' + rp(sum.expense) + '</b></div></div></div>' +
+      '<div class="pgrid2"><div class="card" style="margin:0"><div class="small muted">Profit Bersih</div><div style="font-size:20px;font-weight:600;margin:4px 0">' + rp(sum.profit) + '</div><div class="small ok">' + S.data.transactions.length + ' catatan kas</div></div>' +
+      '<div class="card" style="margin:0" data-act="tab" data-v="kasir"><div class="small muted">Kasir Kantin</div><div style="font-size:20px;font-weight:600;margin:4px 0">' + nProd + ' Menu</div><div class="small" style="color:var(--primary-d)">Ketuk untuk pesan →</div></div></div>' +
+      '<div style="margin:18px 2px 10px"><div style="font-size:21px;font-weight:600">' + S.data.monitors.length + ' Monitor Rental</div><div class="small muted">1-tap mulai (1j / 2j / Loss) atau ketuk nama TV untuk atur durasi</div></div>' +
+      '<div class="mgrid">' + S.data.monitors.map((m) => monCard(m, now)).join('') + '</div>';
   }
   function tickTimers() {
     const now = Date.now();
@@ -107,7 +139,7 @@
       const st = monitorState(m, now);
       t.textContent = st.main;
       const f = document.querySelector('[data-fee="' + m.monitorId + '"]'); if (f) f.textContent = rp(st.fee);
-      const card = t.closest('.mon'); if (card) card.className = 'card mon ' + st.cls;
+      const card = t.closest('.mon'); if (card) card.className = 'card mon full ' + st.cls;
     });
     S.checkTimers(now, alarm);
   }
@@ -127,30 +159,22 @@
   }
 
   // ---------- Kasir ----------
-  function productCard(p, mode) {
+  function productCard(p) {
     const out = p.stock <= 0;
-    return '<button class="prod ' + (out ? 'out' : '') + '" data-act="addcart" data-id="' + esc(p.id) + '" data-mode="' + (mode || '') + '"><b>' + esc(p.name) + '</b><span>' + rp(p.sellPrice) + ' · stok ' + p.stock + '</span>' +
-      (p.addonName ? '<span style="display:block">+ ' + esc(p.addonName) + ' ' + rp(p.addonPrice) + '</span>' : '') + '</button>';
+    return '<div class="prod ' + (out ? 'out' : '') + '" data-act="addcart" data-id="' + esc(p.id) + '" data-w="0"><div><span class="pill ' + (out ? 'o' : 'g') + '">Stok ' + p.stock + '</span></div><div class="nm">' + esc(p.name) + '</div><div class="pr">' + rp(p.sellPrice) + '</div>' +
+      (p.addonName && p.addonPrice > 0 ? '<button class="ad" data-act="addcart" data-id="' + esc(p.id) + '" data-w="1"><span>+ ' + esc(p.addonName) + '</span><span>+' + rp(p.addonPrice) + '</span></button>' : '') + '</div>';
   }
   function viewKasir() {
     const cats = ['Semua'].concat(Array.from(new Set(S.data.products.filter((p) => p.category !== 'Bahan Add-on').map((p) => p.category))));
     const q = ui.search.toLowerCase();
     const list = S.data.products.filter((p) => p.category !== 'Bahan Add-on' && (ui.kasirCat === 'Semua' || p.category === ui.kasirCat) && (!q || p.name.toLowerCase().includes(q)))
       .sort((a, b) => a.sortOrder - b.sortOrder);
-    return '<div class="search"><input id="kasir_q" placeholder="Cari menu..." value="' + esc(ui.search) + '"></div>' +
-      '<div class="tabs">' + cats.map((c) => '<button class="chip ' + (ui.kasirCat === c ? 'on' : '') + '" data-act="kcat" data-v="' + esc(c) + '">' + esc(c) + '</button>').join('') + '</div>' +
+    return '<div class="sbox">' + IC.search + '<input id="kasir_q" placeholder="Cari INDOMIE, G.DAY, minuman..." value="' + esc(ui.search) + '"></div>' +
+      '<div class="hs">' + cats.map((c) => '<button class="chip ' + (ui.kasirCat === c ? 'on' : '') + '" data-act="kcat" data-v="' + esc(c) + '">' + esc(c) + '</button>').join('') + '</div>' +
       '<div class="pgrid">' + list.map((p) => productCard(p)).join('') + '</div>' + (list.length ? '' : '<p class="muted">Tidak ada menu.</p>') +
       (S.cartCount() ? '<div class="cartbar" data-act="cart"><span>🛒 ' + S.cartCount() + ' item</span><span>' + rp(S.cartTotal()) + ' ›</span></div>' : '');
   }
-  function addProductFlow(id) {
-    const p = S.product(id); if (!p) return;
-    if (p.addonName && p.addonPrice > 0) {
-      openModal('<h2>' + esc(p.name) + '</h2><p class="muted">Pakai tambahan?</p><div class="grid2">' +
-        '<button class="p" data-act="addcart2" data-id="' + esc(id) + '" data-v="0">Polos · ' + rp(p.sellPrice) + '</button>' +
-        '<button class="p" data-act="addcart2" data-id="' + esc(id) + '" data-v="1">+ ' + esc(p.addonName) + ' · ' + rp(p.sellPrice + p.addonPrice) + '</button></div>' +
-        '<button class="full o" style="margin-top:10px" data-act="close">Batal</button>');
-    } else { S.addToCart(id, false); }
-  }
+  function addProductFlow(id, withAddon) { S.addToCart(id, !!withAddon); }
 
   // ---------- Pembayaran (dipakai checkout rental & kasir) ----------
   function payForm(total, opts) {
@@ -192,14 +216,23 @@
   // ---------- Stok ----------
   function viewStok() {
     const q = ui.stokSearch.toLowerCase();
-    const list = S.data.products.filter((p) => !q || p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q)).sort((a, b) => a.sortOrder - b.sortOrder);
-    const modal = S.data.products.reduce((a, p) => a + p.stock * p.buyPrice, 0);
-    return '<div class="card"><div class="row between"><div><div class="small muted">Nilai stok (modal)</div><b class="big">' + rp(modal) + '</b></div><button class="p" data-act="editprod" data-id="">+ Produk</button></div></div>' +
-      '<div class="search"><input id="stok_q" placeholder="Cari produk..." value="' + esc(ui.stokSearch) + '"></div>' +
-      list.map((p) => '<div class="card"><div class="row between"><div class="grow"><b>' + esc(p.name) + '</b> <span class="pill">' + esc(p.category) + '</span>' +
-        '<div class="small muted">Beli ' + rp(p.buyPrice) + ' · Jual ' + rp(p.sellPrice) + (p.addonName ? ' · +' + esc(p.addonName) + ' ' + rp(p.addonPrice) : '') + ' · terjual ' + p.totalSoldQty + '</div></div>' +
-        '<div class="qty"><button data-act="stk" data-id="' + esc(p.id) + '" data-v="-1">−</button><b class="' + (p.stock <= 3 ? 'bad' : '') + '">' + p.stock + '</b><button data-act="stk" data-id="' + esc(p.id) + '" data-v="1">+</button></div></div>' +
-        '<div class="row" style="margin-top:6px"><button class="sm" data-act="so" data-id="' + esc(p.id) + '">SO stok</button><button class="sm" data-act="editprod" data-id="' + esc(p.id) + '">Edit</button><button class="sm o bad" data-act="delprod" data-id="' + esc(p.id) + '">Hapus</button></div></div>').join('');
+    const all = S.data.products.slice().sort((a, b) => a.sortOrder - b.sortOrder);
+    const cats = ['Semua', 'Stok 0', 'Tersedia'].concat(Array.from(new Set(all.map((p) => p.category))));
+    const list = all.filter((p) => (!q || p.name.toLowerCase().includes(q) || p.category.toLowerCase().includes(q)) &&
+      (ui.stokFilter === 'Semua' || (ui.stokFilter === 'Stok 0' ? p.stock <= 0 : ui.stokFilter === 'Tersedia' ? p.stock > 0 : p.category === ui.stokFilter)));
+    const modal = all.reduce((a, p) => a + p.stock * p.buyPrice, 0);
+    const units = all.reduce((a, p) => a + p.stock, 0);
+    const zero = all.filter((p) => p.stock <= 0).length;
+    const nameOf = (id) => { const x = S.product(id); return x ? x.name : ''; };
+    return '<div class="card"><div class="sum4"><div><small>Item</small><b>' + all.length + '</b></div><div><small>Stok 0</small><b style="color:var(--warn)">' + zero + '</b></div><div><small>Unit Fisik</small><b style="color:var(--primary-d)">' + units + '</b></div><div style="text-align:right"><small>Nilai Modal</small><b class="ok">' + rp(modal) + '</b></div></div></div>' +
+      '<div class="sbox">' + IC.search + '<input id="stok_q" placeholder="Cari nama produk, bahan add-on..." value="' + esc(ui.stokSearch) + '"></div>' +
+      '<div class="hs">' + cats.map((c) => '<button class="chip ' + (ui.stokFilter === c ? 'on' : '') + '" data-act="sfilter" data-v="' + esc(c) + '">' + esc(c) + '</button>').join('') + '</div>' +
+      list.map((p) => '<div class="card"><div class="row between" style="align-items:flex-start"><div class="grow"><b style="font-size:16px">' + esc(p.name) + '</b><div class="small muted">' + esc(p.category) + ' · Beli ' + rp(p.buyPrice) + ' · Jual ' + rp(p.sellPrice) + '</div></div>' +
+        '<button class="pbtn" data-act="editprod" data-id="' + esc(p.id) + '" aria-label="Edit">' + IC.edit + '</button></div>' +
+        '<div class="tags"><span class="pill g">Margin +' + rp(p.sellPrice - p.buyPrice) + '</span>' + (p.totalSoldQty ? '<span class="pill b">Terjual ' + p.totalSoldQty + 'x</span>' : '') +
+        (p.addonName ? '<span class="pill">+' + esc(p.addonName) + ' ' + rp(p.addonPrice) + (p.addonIngredientProductId && nameOf(p.addonIngredientProductId) ? ' → ' + esc(nameOf(p.addonIngredientProductId)) : '') + '</span>' : '') + '</div>' +
+        '<div class="row between" style="margin-top:10px"><span class="small muted">Ketuk angka untuk SO cepat</span><div class="qty"><button data-act="stk" data-id="' + esc(p.id) + '" data-v="-1">−</button><button class="n" data-act="so" data-id="' + esc(p.id) + '" style="' + (p.stock <= 0 ? 'color:var(--warn)' : '') + '">' + p.stock + '</button><button class="pl" data-act="stk" data-id="' + esc(p.id) + '" data-v="1">+</button></div></div></div>').join('') +
+      '<button class="fab" data-act="editprod" data-id="" aria-label="Tambah produk">+</button>';
   }
   function productModal(id) {
     const p = id ? S.product(id) : null;
@@ -212,35 +245,39 @@
       '<label>Tambahan opsional (mis. Telur / Es), kosongkan kalau tidak ada</label><input id="f_an" value="' + esc(f.addonName) + '">' +
       '<div class="grid2"><div><label>Harga tambahan</label><input id="f_ap" type="number" inputmode="numeric" value="' + f.addonPrice + '"></div><div><label>Modal tambahan</label><input id="f_ac" type="number" inputmode="numeric" value="' + f.addonCostPrice + '"></div></div>' +
       '<label>Bahan yang dikurangi stoknya</label><select id="f_ai"><option value="">(tidak ada)</option>' + ing.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === f.addonIngredientProductId ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select>' +
-      '<button class="p full" style="margin-top:14px" data-act="saveprod" data-id="' + esc(id || '') + '">Simpan</button><button class="full o" style="margin-top:8px" data-act="close">Batal</button>');
+      '<button class="p full" style="margin-top:14px" data-act="saveprod" data-id="' + esc(id || '') + '">Simpan</button>' + (p ? '<button class="full o bad" style="margin-top:8px" data-act="delprod" data-id="' + esc(id) + '">Hapus produk</button>' : '') + '<button class="full o" style="margin-top:8px" data-act="close">Batal</button>');
   }
 
   // ---------- Buku Kas ----------
   function txRow(t) {
-    const pill = t.type === 'EXPENSE' ? '<span class="pill out">KELUAR</span>' : t.type === 'EXCHANGE' ? '<span class="pill ex">TUKAR</span>' : '<span class="pill in">MASUK</span>';
-    return '<div class="li" data-act="tx" data-id="' + esc(t.id) + '"><div class="row between"><div class="grow"><b>' + esc(t.title) + '</b>' + (t.isCorrected ? ' <span class="pill">koreksi</span>' : '') +
-      '<div class="small muted">' + esc(C.displayDateTime(t.timestampMillis)) + ' · ' + esc(t.paymentMethod) + ' · ' + esc(t.category) + '</div></div>' +
-      '<div style="text-align:right">' + pill + '<div><b class="' + (t.type === 'EXPENSE' ? 'bad' : t.type === 'EXCHANGE' ? '' : 'ok') + '">' + (t.type === 'EXPENSE' ? '-' : '') + rp(t.amount) + '</b></div></div></div>' +
-      (t.note ? '<div class="small muted">' + esc(t.note) + '</div>' : '') + '</div>';
+    const ex = t.type === 'EXCHANGE', exp = t.type === 'EXPENSE';
+    return '<div class="tx" data-act="tx" data-id="' + esc(t.id) + '"><div class="row between" style="align-items:flex-start"><div class="grow"><div class="t">' + esc(t.title) + '</div>' +
+      '<div class="small muted">' + esc(C.displayDateTime(t.timestampMillis)) + '</div></div><div class="amt ' + (exp ? 'bad' : ex ? '' : 'ok') + '" style="' + (ex ? 'color:var(--primary-d)' : '') + '">' + (exp ? '-' : ex ? '⇄' : '+') + rp(t.amount) + '</div></div>' +
+      (t.note ? '<div class="small muted" style="margin-top:4px">' + esc(t.note) + '</div>' : '') +
+      '<div class="tags"><span class="pill">' + esc(t.paymentMethod) + '</span><span class="pill b">' + esc(t.category) + '</span>' + (t.costAmount > 0 ? '<span class="pill g">HPP ' + rp(t.costAmount) + '</span>' : '') + (t.isCorrected ? '<span class="pill o">koreksi</span>' : '') + '</div></div>';
   }
   function kasHeader() {
     const s = S.summary();
-    return '<div class="card"><div class="grid2"><div class="stat"><small>💵 Tunai di laci</small><b>' + rp(s.cashDrawer) + '</b></div><div class="stat"><small>📱 Saldo QRIS</small><b>' + rp(s.qrisBalance) + '</b></div>' +
-      '<div class="stat"><small>Omzet total</small><b>' + rp(s.income) + '</b></div><div class="stat"><small>Profit est.</small><b>' + rp(s.profit) + '</b></div></div>' +
-      (s.exchangeCount ? '<div class="small muted" style="margin-top:6px">Tukar cash: ' + s.exchangeCount + 'x · ' + rp(s.exchangeTotal) + '</div>' : '') +
-      '<div class="chips" style="margin-top:10px"><button class="p sm" data-act="manual" data-v="INCOME">+ Pemasukan</button><button class="sm" data-act="manual" data-v="EXPENSE">+ Pengeluaran</button><button class="sm" data-act="manual" data-v="EXCHANGE">⇄ Tukar Cash</button><button class="sm" data-act="recap">Rekap WA</button></div></div>';
+    return '<div class="grid3" style="margin-bottom:12px"><div class="sc"><small><span class="dot g"></span> Tunai</small><b>' + rp(s.cashIn) + '</b></div><div class="sc"><small><span class="dot b"></span> QRIS</small><b>' + rp(s.qrisIn) + '</b></div><div class="sc"><small><span class="dot r"></span> Keluar</small><b>' + rp(s.expense) + '</b></div></div>' +
+      '<div class="card"><div class="row between"><div><div class="small muted">Est. Profit Bersih (setelah HPP)</div><b class="ok" style="font-size:22px;font-weight:600">' + rp(s.profit) + '</b></div><div style="text-align:right"><div class="small muted">HPP Modal Kantin</div><b>' + rp(s.cogs) + '</b></div></div>' +
+      '<div class="grid2" style="margin-top:10px"><div class="stat"><small>💵 Tunai di laci</small><b>' + rp(s.cashDrawer) + '</b></div><div class="stat"><small>📱 Saldo QRIS</small><b>' + rp(s.qrisBalance) + '</b></div></div>' +
+      (s.exchangeCount ? '<div class="small muted" style="margin-top:6px">Tukar cash: ' + s.exchangeCount + 'x · ' + rp(s.exchangeTotal) + '</div>' : '') + '</div>';
   }
   function viewKas() {
-    const tabs = [['kas', 'Kas'], ['kasbon', 'Kasbon'], ['stat', 'Statistik'], ['arsip', 'Arsip'], ['rincian', 'Rincian']];
+    const unpaid = S.data.kasbonEntries.filter((k) => !k.isSettled).length;
+    const tabs = [['kas', 'Kas'], ['kasbon', 'Kasbon' + (unpaid ? ' (' + unpaid + ')' : '')], ['stat', 'Statistik'], ['arsip', 'Arsip'], ['rincian', 'Rincian']];
     let body = '';
     if (ui.kasTab === 'kas') {
-      const tx = S.data.transactions.slice().sort((a, b) => b.timestampMillis - a.timestampMillis).slice(0, 150);
-      body = '<div class="card">' + (tx.map(txRow).join('') || '<p class="muted">Belum ada transaksi.</p>') + '</div>';
+      const F = { Semua: () => true, Pemasukan: (t) => t.type === 'INCOME', Pengeluaran: (t) => t.type === 'EXPENSE', Tunai: (t) => t.paymentMethod === 'TUNAI' && t.type !== 'EXCHANGE', QRIS: (t) => t.paymentMethod === 'QRIS' && t.type !== 'EXCHANGE', 'Tukar Cash': (t) => t.type === 'EXCHANGE' };
+      const tx = S.data.transactions.filter(F[ui.kasFilter] || F.Semua).sort((a, b) => b.timestampMillis - a.timestampMillis).slice(0, 150);
+      body = '<div class="hs">' + Object.keys(F).map((k) => '<button class="chip ' + (ui.kasFilter === k ? 'on' : '') + '" data-act="kfilter" data-v="' + k + '">' + k + '</button>').join('') + '</div>' +
+        (tx.map(txRow).join('') || '<p class="muted">Belum ada transaksi.</p>');
     } else if (ui.kasTab === 'kasbon') body = viewKasbon();
     else if (ui.kasTab === 'stat') body = viewStat();
     else if (ui.kasTab === 'arsip') body = viewArsip();
     else body = viewRincian();
-    return kasHeader() + '<div class="tabs">' + tabs.map((t) => '<button class="chip ' + (ui.kasTab === t[0] ? 'on' : '') + '" data-act="kastab" data-v="' + t[0] + '">' + t[1] + '</button>').join('') + '</div>' + body;
+    return '<div class="seg">' + tabs.map((t) => '<button class="' + (ui.kasTab === t[0] ? 'on' : '') + '" data-act="kastab" data-v="' + t[0] + '">' + (ui.kasTab === t[0] ? '✓ ' : '') + t[1] + '</button>').join('') + '</div>' +
+      (ui.kasTab === 'kas' ? kasHeader() : '') + body + '<button class="fab" data-act="kasmenu" aria-label="Catat">+</button>';
   }
   function viewKasbon() {
     const open = S.data.kasbonEntries.filter((k) => !k.isSettled).sort((a, b) => b.createdAtMillis - a.createdAtMillis);
@@ -315,7 +352,6 @@
       '<label class="row" style="color:var(--text);font-size:14px"><input id="s_auto" type="checkbox" style="width:auto" ' + (st.autoSync ? 'checked' : '') + '> Sinkron otomatis</label>' +
       '<div class="grid2" style="margin-top:10px"><button class="p" data-act="savesync">Simpan & sinkron</button><button data-act="syncnow">Sinkron sekarang</button></div>' +
       '<p class="small muted">Satu HP dipakai aktif dalam satu waktu. Buka di HP lain, data terbaru ditarik otomatis.</p></div>' +
-      '<div class="card"><h3>Tema</h3><div class="chips">' + Object.keys(THEMES).map((k) => '<button class="chip ' + (st.theme === k ? 'on' : '') + '" data-act="theme" data-v="' + k + '">' + THEMES[k][0] + '</button>').join('') + '</div></div>' +
       '<div class="card"><h3>Tarif rental</h3><div class="grid2"><div><label>1 jam</label><input id="r_1" type="number" inputmode="numeric" value="' + st.ratePs3 + '"></div><div><label>2 jam</label><input id="r_2" type="number" inputmode="numeric" value="' + st.ratePs3TwoHours + '"></div></div>' +
       '<button class="full" style="margin-top:10px" data-act="saverates">Simpan tarif</button></div>' +
       '<div class="card"><h3>Backup</h3><div class="grid2"><button data-act="export">Unduh JSON</button><button data-act="copyjson">Salin JSON</button></div>' +
@@ -373,8 +409,11 @@
     checkout: (d) => checkoutModal(+d.id),
     docheckout: (d) => { const p = readPay(); if (p.method === 'SPLIT' && !(p.splitCash > 0)) { toastShow('Isi bagian tunai untuk split.'); return; } S.checkoutMonitor(+d.id, Object.assign({ rentalFee: +d.fee }, p)); closeModal(); },
     kcat: (d) => { ui.kasirCat = d.v; render(); },
-    addcart: (d) => addProductFlow(d.id),
-    addcart2: (d) => { S.addToCart(d.id, d.v === '1'); closeModal(); },
+    addcart: (d) => addProductFlow(d.id, d.w === '1'),
+    qstart: (d) => S.startMonitor(+d.id, { customerName: '', isPrepaid: d.v !== 'open', durationMinutes: d.v === 'open' ? 0 : +d.v }),
+    sfilter: (d) => { ui.stokFilter = d.v; render(); },
+    kfilter: (d) => { ui.kasFilter = d.v; render(); },
+    kasmenu: () => openModal('<h2>Catat kas</h2><div class="grid2" style="margin-top:10px"><button class="p" data-act="manual" data-v="INCOME">+ Pemasukan</button><button data-act="manual" data-v="EXPENSE">− Pengeluaran</button><button data-act="manual" data-v="EXCHANGE">⇄ Tukar Cash</button><button data-act="recap">Rekap WA</button></div><button class="full o" style="margin-top:10px" data-act="close">Tutup</button>'),
     cart: () => cartModal(),
     cq: (d) => { S.changeCartQty(d.id, d.w === '1', +d.v); cartModal(); },
     clearcart: () => { S.clearCart(); closeModal(); },
@@ -414,7 +453,7 @@
     },
     sharerecap: () => { window.open('https://wa.me/?text=' + encodeURIComponent(ui.recapText), '_blank'); },
     copyrecap: () => copyText(ui.recapText, 'Rekap disalin.'),
-    theme: (d) => S.setTheme(d.v),
+
     savesync: () => { S.saveSyncConfig(val('s_url'), val('s_tok'), $('#s_auto').checked); if (Y.configured()) Y.run({ manual: true }); else toastShow('Pengaturan disimpan.'); },
     saverates: () => S.saveRates(num('r_1'), num('r_2')),
     export: () => {
