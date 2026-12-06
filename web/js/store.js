@@ -37,7 +37,7 @@
     theme: 'minimalis', syncUrl: '', syncToken: '', autoSync: true,
     ratePs3: C.DEFAULT_RATE_1H, ratePs3TwoHours: C.DEFAULT_RATE_2H
   });
-  const emptyData = () => ({ products: [], monitors: C.starterMonitors(), transactions: [], kasbonEntries: [], archiveEntries: [] });
+  const emptyData = () => ({ products: [], monitors: C.starterMonitors(), transactions: [], kasbonEntries: [], archiveEntries: [], stockEntries: [] });
   const defaultMeta = () => ({
     initialized: false, revision: 0, dirty: false, mutations: 0, outbox: [], lastSyncMillis: 0, lastSyncStatus: 'Belum disinkronkan', alertFlags: {}
   });
@@ -201,41 +201,46 @@
         }
       });
     },
-    /** Catat pembayaran (TUNAI / QRIS / SPLIT / KASBON). Dipakai checkout monitor & kasir. */
+    /** Catat pembayaran (TUNAI / QRIS / SPLIT / KASBON). Tiap bagian (rental, kasir) jadi catatan kas sendiri dengan kategorinya. */
     _recordSale(o) {
       const now = Date.now();
-      const items = o.items;
-      const total = Math.max(0, o.total);
-      const cost = items.reduce((a, i) => a + C.orderTotalCost(i), 0);
-      const base = { dateLabel: C.dateLabel(now), category: o.category, note: o.note, monitorId: o.monitorId || 0 };
+      const items = o.items || [];
+      const parts = o.parts.filter((p) => p.amount > 0);
+      const total = parts.reduce((a, p) => a + p.amount, 0);
+      const cost = o.parts.reduce((a, p) => a + (p.cost || 0), 0);
       const events = [];
       let message = '';
       Store.mutate((d) => {
+        let seq = 0;
+        const mk = (part, method, amount, suffix, withCost) => {
+          const t = C.newTx({
+            timestampMillis: now + (seq++), dateLabel: C.dateLabel(now), paymentMethod: method, category: part.category,
+            title: part.title + (suffix || ''), note: part.note || '', amount, costAmount: withCost ? part.cost || 0 : 0, monitorId: o.monitorId || 0
+          });
+          d.transactions.unshift(t); events.push(['TX', t.id, 'UPSERT', t.title + ' (' + method + ' Rp' + t.amount + ')']);
+        };
         if (o.method === 'KASBON') {
           const debtor = (o.kasbonName || '').trim() || o.defaultDebtor;
           const kb = {
-            id: 'kb_' + C.uuid(), customerName: debtor, title: o.title, note: o.note, amount: total, costAmount: cost,
-            createdAtMillis: now, isSettled: false, settledAtMillis: 0, settledMethod: ''
+            id: 'kb_' + C.uuid(), customerName: debtor, title: o.kasbonTitle, note: parts.map((p) => p.note).filter(Boolean).join(' · '), amount: total,
+            costAmount: cost, createdAtMillis: now, isSettled: false, settledAtMillis: 0, settledMethod: ''
           };
           d.kasbonEntries.unshift(kb);
           events.push(['KASBON', kb.id, 'UPSERT', 'Kasbon ' + debtor + ': Rp' + total]);
           message = 'Masuk Kasbon ' + debtor + ' (' + C.formatRupiah(total) + ').';
         } else if (o.method === 'SPLIT') {
-          const cashPart = Math.min(Math.max(o.splitCash || 0, 0), total);
-          const qrisPart = Math.max(total - cashPart, 0);
-          if (cashPart > 0) {
-            const t = C.newTx(Object.assign({}, base, { timestampMillis: now, paymentMethod: 'TUNAI', title: o.title + ' [Split Tunai]', amount: cashPart, costAmount: cost }));
-            d.transactions.unshift(t); events.push(['TX', t.id, 'UPSERT', t.title + ' (TUNAI Rp' + t.amount + ')']);
-          }
-          if (qrisPart > 0) {
-            const t = C.newTx(Object.assign({}, base, { timestampMillis: now + 1, paymentMethod: 'QRIS', title: o.title + ' [Split QRIS]', amount: qrisPart, costAmount: cashPart === 0 ? cost : 0 }));
-            d.transactions.unshift(t); events.push(['TX', t.id, 'UPSERT', t.title + ' (QRIS Rp' + t.amount + ')']);
-          }
-          message = 'Split bayar: Tunai ' + C.formatRupiah(cashPart) + ' + QRIS ' + C.formatRupiah(qrisPart) + '.';
+          let cashLeft = Math.min(Math.max(o.splitCash || 0, 0), total);
+          const cashTotal = cashLeft;
+          parts.forEach((part) => {
+            const c = Math.min(cashLeft, part.amount); cashLeft -= c;
+            const q = part.amount - c;
+            if (c > 0) mk(part, 'TUNAI', c, ' [Split Tunai]', true);
+            if (q > 0) mk(part, 'QRIS', q, ' [Split QRIS]', c === 0);
+          });
+          message = 'Split bayar: Tunai ' + C.formatRupiah(cashTotal) + ' + QRIS ' + C.formatRupiah(total - cashTotal) + '.';
         } else {
-          const t = C.newTx(Object.assign({}, base, { timestampMillis: now, paymentMethod: o.method, title: o.title, amount: total, costAmount: cost }));
-          d.transactions.unshift(t); events.push(['TX', t.id, 'UPSERT', t.title + ' (' + o.method + ' Rp' + t.amount + ')']);
-          message = 'Lunas ' + C.formatRupiah(total) + ' · ' + o.method + '.';
+          parts.forEach((part) => mk(part, o.method, part.amount, '', true));
+          message = 'Lunas ' + C.formatRupiah(total) + ' · ' + o.method + (parts.length > 1 ? ' (rental & kasir tercatat terpisah)' : '') + '.';
         }
         Store._deductStock(d, items);
         if (o.afterSale) o.afterSale(d);
@@ -246,20 +251,24 @@
       const m = Store.monitor(id); if (!m) return;
       const orders = C.parseOrders(m.ordersJson);
       const ordersTotal = orders.reduce((a, i) => a + C.orderSubtotal(i), 0);
-      const grand = Math.max(0, (o.rentalFee || 0) + ordersTotal);
+      const rentalFee = Math.max(0, o.rentalFee || 0);
       const customer = (o.kasbonName || '').trim() || (m.customerName || '').trim();
       const orderSummary = orders.map((i) => i.quantity + 'x ' + C.orderTitle(i)).join(', ');
-      const note = [m.isPrepaid ? 'Paket ' + m.durationMinutes + ' mnt' : 'Open Billing', orderSummary ? 'Kasir: ' + orderSummary : '', (o.note || '').trim()]
-        .filter(Boolean).join(' · ');
+      const userNote = (o.note || '').trim();
+      const parts = [{
+        title: 'Rental ' + m.name + ' ' + m.consoleType + (customer ? ' (' + customer + ')' : ''), category: 'Rental', amount: rentalFee, cost: 0,
+        note: [m.isPrepaid ? 'Paket ' + m.durationMinutes + ' mnt' : 'Open Billing', userNote].filter(Boolean).join(' · ')
+      }];
+      if (orders.length) {
+        parts.push({
+          title: 'Kasir ' + m.name + ' · ' + orders.reduce((a, i) => a + i.quantity, 0) + ' item' + (customer ? ' (' + customer + ')' : ''), category: 'Kasir', amount: ordersTotal,
+          cost: orders.reduce((a, i) => a + C.orderTotalCost(i), 0), note: orderSummary
+        });
+      }
       Store._recordSale({
-        method: o.method, splitCash: o.splitCash, kasbonName: o.kasbonName, items: orders, total: grand,
-        category: orders.length ? 'Rental + Kasir' : 'Rental', note, monitorId: m.monitorId,
-        title: 'Rental ' + m.name + ' ' + m.consoleType + (customer ? ' (' + customer + ')' : ''),
-        defaultDebtor: customer || 'Pelanggan ' + m.name,
-        afterSale: () => {
-          Store._resetMonitor(m);
-          m.totalSessions += 1; m.totalRevenue += grand;
-        }
+        method: o.method, splitCash: o.splitCash, kasbonName: o.kasbonName, items: orders, parts, monitorId: m.monitorId,
+        kasbonTitle: 'Rental ' + m.name + ' ' + m.consoleType + (orders.length ? ' + Kasir' : ''), defaultDebtor: customer || 'Pelanggan ' + m.name,
+        afterSale: () => { Store._resetMonitor(m); m.totalSessions += 1; m.totalRevenue += rentalFee + ordersTotal; }
       });
     },
 
@@ -287,8 +296,9 @@
       const qty = items.reduce((a, i) => a + i.quantity, 0);
       const itemText = items.map((i) => i.quantity + 'x ' + C.orderTitle(i)).join(', ');
       Store._recordSale({
-        method: o.method, splitCash: o.splitCash, kasbonName: o.kasbonName, items, total: Store.cartTotal(), category: 'Kasir',
-        note: [itemText, (o.note || '').trim()].filter(Boolean).join(' · '), title: 'Kasir · ' + qty + ' item', defaultDebtor: 'Pelanggan Kasir'
+        method: o.method, splitCash: o.splitCash, kasbonName: o.kasbonName, items, defaultDebtor: 'Pelanggan Kasir', kasbonTitle: 'Kasir · ' + qty + ' item',
+        parts: [{ title: 'Kasir · ' + qty + ' item', category: 'Kasir', amount: Store.cartTotal(), cost: items.reduce((a, i) => a + C.orderTotalCost(i), 0),
+          note: [itemText, (o.note || '').trim()].filter(Boolean).join(' · ') }]
       });
       Store.cart = [];
       Store.emit();
@@ -340,9 +350,11 @@
         addonIngredientProductId: addon ? o.addonIngredientProductId || '' : '', addonCostPrice: addon ? Math.max(0, +o.addonCostPrice || 0) : 0,
         totalSoldQty: existing ? existing.totalSoldQty : 0
       };
+      const before = existing ? existing.stock : 0;
       Store.mutate((d) => {
         const i = d.products.findIndex((p) => p.id === prod.id);
         if (i >= 0) d.products[i] = prod; else d.products.push(prod);
+        if (existing && before !== prod.stock) Store._logSO(d, prod, before, prod.stock);
       }, [['PRODUCT', prod.id, 'UPSERT', 'Produk ' + prod.name + ' (Stok ' + prod.stock + ')']]);
       Store.toast('Produk ' + name + ' disimpan.');
     },
@@ -351,13 +363,53 @@
       Store.mutate((d) => { d.products = d.products.filter((x) => x.id !== id); }, [['PRODUCT', id, 'DELETE', 'Hapus produk ' + p.name]]);
       Store.toast('Produk ' + p.name + ' dihapus.');
     },
+    _logSO(d, p, before, after) {
+      d.stockEntries.unshift({ id: 'stk_' + C.uuid(), kind: 'SO', timestampMillis: Date.now(), store: '', note: 'Koreksi/SO stok', total: 0, payMethod: '', txId: '',
+        lines: [{ productId: p.id, productName: p.name, quantity: after - before, unitCost: 0, before, after }] });
+    },
+    /** Catat barang masuk (belanja). o: {store, note, whenMillis, lines:[{productId, quantity, unitCost}], updateBuyPrice, payMethod: ''|'TUNAI'|'QRIS'} */
+    addStockIn(o) {
+      const lines = (o.lines || []).map((l) => ({ p: Store.product(l.productId), q: Math.trunc(+l.quantity || 0), c: Math.max(0, +l.unitCost || 0) })).filter((l) => l.p && l.q > 0);
+      if (!lines.length) return false;
+      const when = o.whenMillis || Date.now();
+      const total = lines.reduce((a, l) => a + l.q * l.c, 0);
+      const store = (o.store || '').trim();
+      const entry = {
+        id: 'stk_' + C.uuid(), kind: 'IN', timestampMillis: when, store, note: (o.note || '').trim(), total, payMethod: total > 0 ? o.payMethod || '' : '', txId: '',
+        lines: lines.map((l) => ({ productId: l.p.id, productName: l.p.name, quantity: l.q, unitCost: l.c, before: l.p.stock, after: l.p.stock + l.q }))
+      };
+      const events = [['STOCK', entry.id, 'UPSERT', 'Barang masuk ' + lines.length + ' item (Rp' + total + ')']];
+      Store.mutate((d) => {
+        lines.forEach((l) => { const p = d.products.find((x) => x.id === l.p.id); p.stock += l.q; if (o.updateBuyPrice && l.c > 0) p.buyPrice = l.c; });
+        if (entry.payMethod) {
+          const tx = C.newTx({
+            timestampMillis: when, dateLabel: C.dateLabel(when), type: 'EXPENSE', paymentMethod: entry.payMethod, category: C.STOCK_CATEGORY,
+            title: 'Belanja stok' + (store ? ' · ' + store : ''), note: lines.map((l) => l.q + 'x ' + l.p.name).join(', '), amount: total
+          });
+          entry.txId = tx.id; d.transactions.unshift(tx); events.push(['TX', tx.id, 'UPSERT', tx.title + ' (Rp' + total + ')']);
+        }
+        d.stockEntries.unshift(entry);
+      }, events);
+      Store.toast('Barang masuk dicatat: ' + lines.length + ' item' + (total ? ' · ' + C.formatRupiah(total) : '') + '.');
+      return true;
+    },
+    deleteStockEntry(id) {
+      const e = Store.data.stockEntries.find((x) => x.id === id); if (!e) return;
+      Store.mutate((d) => {
+        if (e.kind === 'IN') e.lines.forEach((l) => { const p = d.products.find((x) => x.id === l.productId); if (p) p.stock = Math.max(0, p.stock - l.quantity); });
+        if (e.txId) d.transactions = d.transactions.filter((t) => t.id !== e.txId);
+        d.stockEntries = d.stockEntries.filter((x) => x.id !== id);
+      }, [['STOCK', id, 'DELETE', 'Hapus riwayat stok ' + id]]);
+      Store.toast(e.kind === 'IN' ? 'Riwayat dihapus, stok dikembalikan.' : 'Riwayat SO dihapus.');
+    },
     adjustStock(id, delta) {
       const p = Store.product(id); if (!p) return;
       Store.mutate(() => { p.stock = Math.max(0, p.stock + delta); }, [['PRODUCT', id, 'STOCK_ADJUST', 'Ubah stok ' + id + ' (' + (delta >= 0 ? '+' : '') + delta + ')']]);
     },
     setStock(id, n) {
       const p = Store.product(id); if (!p) return;
-      Store.mutate(() => { p.stock = Math.max(0, Math.trunc(n)); }, [['PRODUCT', id, 'STOCK_OPNAME', 'SO stok ' + id + ' = ' + n]]);
+      const before = p.stock;
+      Store.mutate((d) => { p.stock = Math.max(0, Math.trunc(n)); if (before !== p.stock) Store._logSO(d, p, before, p.stock); }, [['PRODUCT', id, 'STOCK_OPNAME', 'SO stok ' + id + ' = ' + n]]);
       Store.toast('SO stok fisik diperbarui menjadi ' + Math.max(0, Math.trunc(n)) + '.');
     },
 
@@ -425,7 +477,7 @@
       Store.data = {
         products: p.products.length ? p.products : Store.data.products,
         monitors: p.monitors.length ? p.monitors : (Store.data.monitors.length ? Store.data.monitors : C.starterMonitors()),
-        transactions: p.transactions, kasbonEntries: p.kasbonEntries, archiveEntries: p.archiveEntries
+        transactions: p.transactions, kasbonEntries: p.kasbonEntries, archiveEntries: p.archiveEntries, stockEntries: p.stockEntries || []
       };
       if (p.settings) {
         if (+p.settings.ratePs3 > 0) Store.settings.ratePs3 = +p.settings.ratePs3;

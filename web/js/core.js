@@ -156,6 +156,9 @@
   }
 
   // ---------- Ringkasan kas ----------
+  /** Belanja stok memotong kas, tapi tidak ikut mengurangi profit (modalnya sudah dihitung lewat HPP). */
+  const STOCK_CATEGORY = 'Belanja Stok';
+  function isStockBuy(tx) { return tx.type === 'EXPENSE' && tx.category === STOCK_CATEGORY; }
   function classifyIncome(tx, acc) {
     if (/rental/i.test(tx.category)) acc.rental += tx.amount;
     else if (String(tx.category).toLowerCase() === 'kasir') acc.canteen += tx.amount;
@@ -164,13 +167,14 @@
   function computeSummary(transactions, kasbon) {
     const s = {
       cashIn: 0, qrisIn: 0, expense: 0, cogs: 0, unCash: 0, unQris: 0, unExp: 0, rental: 0, canteen: 0, other: 0,
-      cashExpense: 0, qrisExpense: 0, exchangeTotal: 0, exchangeCount: 0, unpaidKasbonTotal: 0, unpaidKasbonCount: 0
+      cashExpense: 0, qrisExpense: 0, exchangeTotal: 0, exchangeCount: 0, unpaidKasbonTotal: 0, unpaidKasbonCount: 0, stockExpense: 0
     };
     transactions.forEach((tx) => {
       const unit = String(tx.category).toLowerCase() === 'belum dirinci';
       if (tx.type === 'EXCHANGE') { s.exchangeTotal += tx.amount; s.exchangeCount++; }
       else if (tx.type === 'EXPENSE') {
         s.expense += tx.amount;
+        if (isStockBuy(tx)) s.stockExpense += tx.amount;
         if (tx.paymentMethod === 'QRIS') s.qrisExpense += tx.amount; else s.cashExpense += tx.amount;
         if (unit) s.unExp += tx.amount;
       } else {
@@ -185,7 +189,7 @@
     s.unpaidKasbonCount = unpaid.length;
     s.income = s.cashIn + s.qrisIn;
     s.net = s.income - s.expense;
-    s.profit = s.income - s.cogs - s.expense;
+    s.profit = s.income - s.cogs - (s.expense - s.stockExpense);
     s.cashDrawer = s.cashIn - s.cashExpense - s.exchangeTotal;
     s.qrisBalance = s.qrisIn - s.qrisExpense + s.exchangeTotal;
     return s;
@@ -239,10 +243,10 @@
   function makeBucket(txs, period, start, end) {
     const b = {
       startMillis: start, endMillis: end, label: periodLabel(period, start), cashIn: 0, qrisIn: 0, expense: 0, cogs: 0,
-      rental: 0, canteen: 0, other: 0, exchangeTotal: 0, exchangeCount: 0, incomeCount: 0, transactions: txs
+      rental: 0, canteen: 0, other: 0, exchangeTotal: 0, exchangeCount: 0, incomeCount: 0, stockExpense: 0, transactions: txs
     };
     txs.forEach((tx) => {
-      if (tx.type === 'EXPENSE') b.expense += tx.amount;
+      if (tx.type === 'EXPENSE') { b.expense += tx.amount; if (isStockBuy(tx)) b.stockExpense += tx.amount; }
       else if (tx.type === 'EXCHANGE') { b.exchangeTotal += tx.amount; b.exchangeCount++; }
       else {
         b.incomeCount++; b.cogs += tx.costAmount;
@@ -251,11 +255,19 @@
       }
     });
     b.omzet = b.cashIn + b.qrisIn;
-    b.profit = b.omzet - b.cogs - b.expense;
+    b.profit = b.omzet - b.cogs - (b.expense - b.stockExpense);
     b.netCash = b.omzet - b.expense;
     return b;
   }
   /** Daftar periode dari TERBARU ke terlama; yang pertama = periode berjalan. */
+  /** Ringkasan satu hari (dateStr 'YYYY-MM-DD', waktu lokal). */
+  function dayBucket(transactions, dateStr) {
+    const [y, m, d] = String(dateStr).split('-').map(Number);
+    const start = new Date(y, (m || 1) - 1, d || 1).getTime();
+    const end = shift(start, 'HARI', 1);
+    const txs = transactions.filter((t) => t.timestampMillis >= start && t.timestampMillis < end).sort((a, b) => b.timestampMillis - a.timestampMillis);
+    return makeBucket(txs, 'HARI', start, end);
+  }
   function buildPeriods(transactions, period, nowMs) {
     const count = PERIODS[period].count;
     const starts = [];
@@ -313,17 +325,23 @@
       description: str(o.description != null ? o.description : o.keterangan, ''), cashIn: num(o.cashIn != null ? o.cashIn : o.tunai, 0),
       qrisIn: num(o.qrisIn != null ? o.qrisIn : o.qris, 0), expenseOut: num(o.expenseOut != null ? o.expenseOut : o.pengeluaran, 0)
     }));
+    const stockEntries = arr('stockEntries', 'barangMasuk').map((o) => ({
+      id: str(o.id, 'stk_' + uuid()), kind: str(o.kind, 'IN'), timestampMillis: num(o.timestampMillis, Date.now()), store: str(o.store, ''), note: str(o.note, ''),
+      lines: (Array.isArray(o.lines) ? o.lines : []).map((l) => ({ productId: str(l.productId, ''), productName: str(l.productName, ''), quantity: Math.trunc(num(l.quantity, 0)),
+        unitCost: num(l.unitCost, 0), before: Math.trunc(num(l.before, 0)), after: Math.trunc(num(l.after, 0)) })),
+      total: num(o.total, 0), payMethod: str(o.payMethod, ''), txId: str(o.txId, '')
+    }));
     const settings = data.settings && typeof data.settings === 'object' ? data.settings : null;
     return {
       revision: Math.trunc(num(root.revision != null ? root.revision : data.revision, 1)), products, monitors, transactions, kasbonEntries,
-      archiveEntries, settings
+      archiveEntries, stockEntries, settings
     };
   }
   function encodePayload(state, settings, revision) {
     return {
       app: 'Alifia Station', version: 'web-1.0', revision: revision, exportedAtMillis: Date.now(),
       products: state.products, monitors: state.monitors, transactions: state.transactions,
-      kasbonEntries: state.kasbonEntries, archiveEntries: state.archiveEntries,
+      kasbonEntries: state.kasbonEntries, archiveEntries: state.archiveEntries, stockEntries: state.stockEntries || [],
       settings: { ratePs3: settings.ratePs3, ratePs3TwoHours: settings.ratePs3TwoHours }
     };
   }
@@ -340,7 +358,8 @@
       monitors: byId(local.monitors, remote.monitors, 'monitorId').sort((x, y) => x.monitorId - y.monitorId),
       transactions: byId(local.transactions, remote.transactions, 'id').sort((x, y) => y.timestampMillis - x.timestampMillis),
       kasbonEntries: byId(local.kasbonEntries, remote.kasbonEntries, 'id'),
-      archiveEntries: byId(local.archiveEntries, remote.archiveEntries, 'id')
+      archiveEntries: byId(local.archiveEntries, remote.archiveEntries, 'id'),
+      stockEntries: byId(local.stockEntries || [], remote.stockEntries || [], 'id').sort((x, y) => y.timestampMillis - x.timestampMillis)
     };
   }
 
@@ -379,7 +398,7 @@
     calculateFee, calculateOpenFeeMillis, openRentalFee, DEFAULT_RATE_1H, DEFAULT_RATE_2H,
     orderLineUnitPrice, orderSubtotal, orderTotalCost, orderTitle, mergeOrderInto, parseOrders, encodeOrders,
     ID_TELUR, ID_ES, starterProducts, starterMonitors, starterCashSummary, newMonitor, newTx,
-    computeSummary, computeInsights, PERIODS, buildPeriods, shortLabel,
+    computeSummary, computeInsights, PERIODS, buildPeriods, dayBucket, shortLabel, STOCK_CATEGORY, isStockBuy,
     normalizePayload, encodePayload, mergeUnion, buildRecap
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.AlifiaCore;
