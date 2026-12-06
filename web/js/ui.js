@@ -6,7 +6,7 @@
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const rp = C.formatRupiah;
 
-  const ui = { tab: 'home', kasTab: 'kas', period: 'HARI', stokFilter: 'Semua', kasFilter: 'Semua', selBucket: null, search: '', stokSearch: '', modalFn: null, kasirCat: 'Semua', showSettled: false };
+  const ui = { tab: 'home', kasTab: 'kas', period: 'HARI', stokTab: 'stok', sinFilter: 'Semua', kasDate: '', stokFilter: 'Semua', kasFilter: 'Semua', selBucket: null, search: '', stokSearch: '', modalFn: null, kasirCat: 'Semua', showSettled: false };
 
   const NAV = [['home', '🎮', 'Beranda'], ['kasir', '🛒', 'Kasir'], ['stok', '📦', 'Stok'], ['kas', '📒', 'Buku Kas'], ['menu', '⚙️', 'Menu']];
   const CATS = ['Rental', 'Kasir', 'Lainnya', 'Belum dirinci'];
@@ -47,7 +47,7 @@
     const titles = {
       home: ['Alifia Station', 'v1.0 · Rev ' + S.meta.revision + ' · Minimalist UI'],
       kasir: ['Kasir', S.data.products.filter((p) => p.category !== 'Bahan Add-on').length + ' produk · Tunai, QRIS, Split, Kasbon'],
-      stok: ['Stok & SO', 'Ketuk angka stok untuk opname fisik · add-on otomatis potong bahan'],
+      stok: ['Stok & SO', 'Stok produk, riwayat barang masuk, dan koreksi stok'],
       kas: ['Statistik & Kas', 'Buku kas aktif, kasbon, analitik omzet, & arsip'],
       menu: ['Pengaturan', 'Alifia Station Web v1.0 · Minimalist UI']
     };
@@ -214,7 +214,7 @@
   }
 
   // ---------- Stok ----------
-  function viewStok() {
+  function viewStokProduk() {
     const q = ui.stokSearch.toLowerCase();
     const all = S.data.products.slice().sort((a, b) => a.sortOrder - b.sortOrder);
     const cats = ['Semua', 'Stok 0', 'Tersedia'].concat(Array.from(new Set(all.map((p) => p.category))));
@@ -231,8 +231,74 @@
         '<button class="pbtn" data-act="editprod" data-id="' + esc(p.id) + '" aria-label="Edit">' + IC.edit + '</button></div>' +
         '<div class="tags"><span class="pill g">Margin +' + rp(p.sellPrice - p.buyPrice) + '</span>' + (p.totalSoldQty ? '<span class="pill b">Terjual ' + p.totalSoldQty + 'x</span>' : '') +
         (p.addonName ? '<span class="pill">+' + esc(p.addonName) + ' ' + rp(p.addonPrice) + (p.addonIngredientProductId && nameOf(p.addonIngredientProductId) ? ' → ' + esc(nameOf(p.addonIngredientProductId)) : '') + '</span>' : '') + '</div>' +
-        '<div class="row between" style="margin-top:10px"><span class="small muted">Ketuk angka untuk SO cepat</span><div class="qty"><button data-act="stk" data-id="' + esc(p.id) + '" data-v="-1">−</button><button class="n" data-act="so" data-id="' + esc(p.id) + '" style="' + (p.stock <= 0 ? 'color:var(--warn)' : '') + '">' + p.stock + '</button><button class="pl" data-act="stk" data-id="' + esc(p.id) + '" data-v="1">+</button></div></div></div>').join('') +
+        '<div class="row between" style="margin-top:10px"><span class="small muted">Stok tercatat</span><div class="qty"><button data-act="stk" data-id="' + esc(p.id) + '" data-v="-1">−</button><span class="n" style="' + (p.stock <= 0 ? 'color:var(--warn)' : '') + '">' + p.stock + '</span><button class="pl" data-act="stk" data-id="' + esc(p.id) + '" data-v="1">+</button></div></div></div>').join('') +
       '<button class="fab" data-act="editprod" data-id="" aria-label="Tambah produk">+</button>';
+  }
+  function viewStok() {
+    const seg = '<div class="seg"><button class="' + (ui.stokTab === 'stok' ? 'on' : '') + '" data-act="stoktab" data-v="stok">' + (ui.stokTab === 'stok' ? '✓ ' : '') + 'Stok</button><button class="' + (ui.stokTab === 'masuk' ? 'on' : '') + '" data-act="stoktab" data-v="masuk">' + (ui.stokTab === 'masuk' ? '✓ ' : '') + 'Barang Masuk</button></div>';
+    return seg + (ui.stokTab === 'masuk' ? viewBarangMasuk() : viewStokProduk());
+  }
+  function viewBarangMasuk() {
+    const F = { Semua: () => true, 'Barang Masuk': (e) => e.kind === 'IN', 'Koreksi SO': (e) => e.kind === 'SO' };
+    const all = S.data.stockEntries.slice().sort((a, b) => b.timestampMillis - a.timestampMillis);
+    const list = all.filter(F[ui.sinFilter] || F.Semua).slice(0, 200);
+    const mStart = new Date(); mStart.setDate(1); mStart.setHours(0, 0, 0, 0);
+    const month = all.filter((e) => e.kind === 'IN' && e.timestampMillis >= mStart.getTime());
+    const monthTotal = month.reduce((a, e) => a + e.total, 0);
+    let lastDay = '';
+    const cards = list.map((e) => {
+      const day = C.dateLabel(e.timestampMillis);
+      const head = day !== lastDay ? '<div class="small muted" style="margin:14px 4px 6px">' + esc(day) + '</div>' : '';
+      lastDay = day;
+      const isIn = e.kind === 'IN';
+      const sum = e.lines.slice(0, 3).map((l) => isIn ? l.quantity + 'x ' + l.productName : l.productName + ' ' + l.before + ' → ' + l.after).join(', ') + (e.lines.length > 3 ? ' +' + (e.lines.length - 3) + ' lagi' : '');
+      return head + '<div class="tx" data-act="stockdetail" data-id="' + esc(e.id) + '"><div class="row between" style="align-items:flex-start"><div class="grow"><div class="t">' + (isIn ? 'Barang masuk' + (e.store ? ' · ' + esc(e.store) : '') : 'Koreksi stok (SO)') + '</div>' +
+        '<div class="small muted">' + esc(C.timeOnly(e.timestampMillis)) + ' · ' + e.lines.length + ' item</div></div>' + (isIn && e.total ? '<div class="amt bad">-' + rp(e.total) + '</div>' : '') + '</div>' +
+        '<div class="small muted" style="margin-top:4px">' + esc(sum) + '</div><div class="tags"><span class="pill ' + (isIn ? 'g' : 'o') + '">' + (isIn ? 'Masuk' : 'SO') + '</span>' +
+        (e.payMethod ? '<span class="pill b">Kas ' + esc(e.payMethod) + '</span>' : isIn ? '<span class="pill">Tidak potong kas</span>' : '') + '</div></div>';
+    }).join('');
+    return '<div class="card"><div class="sum4"><div><small>Belanja bulan ini</small><b>' + rp(monthTotal) + '</b></div><div style="text-align:right"><small>Jumlah belanja</small><b>' + month.length + 'x</b></div></div></div>' +
+      '<div class="hs">' + Object.keys(F).map((k) => '<button class="chip ' + (ui.sinFilter === k ? 'on' : '') + '" data-act="sinfilter" data-v="' + k + '">' + k + '</button>').join('') + '</div>' +
+      (cards || '<p class="muted">Belum ada riwayat. Tekan + untuk mencatat barang masuk.</p>') +
+      '<button class="fab" data-act="sinopen" aria-label="Catat barang masuk">+</button>';
+  }
+  function dateInputToMillis(v) {
+    const t = C.dateLabel(Date.now());
+    if (!v || v === t) return Date.now();
+    const [y, m, d] = v.split('-').map(Number);
+    return new Date(y, m - 1, d, 12, 0, 0).getTime();
+  }
+  function stockInModal(reset) {
+    if (reset || !ui.sin) ui.sin = { store: '', note: '', date: C.dateLabel(Date.now()), lines: [], pay: 'TUNAI', upd: true, pid: '', qty: '', cost: '' };
+    const x = ui.sin;
+    const prods = S.data.products.slice().sort((a, b) => a.name.localeCompare(b.name));
+    const total = x.lines.reduce((a, l) => a + l.quantity * l.unitCost, 0);
+    openModal('<h2>Catat barang masuk</h2>' +
+      '<div class="grid2"><div><label>Tanggal</label><input id="sin_date" type="date" value="' + esc(x.date) + '"></div><div><label>Toko / sumber</label><input id="sin_store" value="' + esc(x.store) + '" placeholder="Mis. Grosir"></div></div>' +
+      '<div class="card" style="margin:12px 0 0;box-shadow:none"><b>Tambah barang</b><label>Produk</label><select id="sin_pid"><option value="">Pilih produk...</option>' + prods.map((p) => '<option value="' + esc(p.id) + '"' + (p.id === x.pid ? ' selected' : '') + '>' + esc(p.name) + ' (stok ' + p.stock + ')</option>').join('') + '</select>' +
+      '<div class="grid2"><div><label>Jumlah</label><input id="sin_qty" type="number" inputmode="numeric" value="' + esc(x.qty) + '"></div><div><label>Harga beli /unit</label><input id="sin_cost" type="number" inputmode="numeric" value="' + esc(x.cost) + '" placeholder="auto"></div></div>' +
+      '<button class="soft full" style="margin-top:10px" data-act="sinadd">+ Masukkan ke daftar</button></div>' +
+      (x.lines.length ? '<div style="margin-top:10px">' + x.lines.map((l, i) => '<div class="li row between"><div class="grow"><b>' + esc(l.productName) + '</b><div class="small muted">' + l.quantity + ' × ' + rp(l.unitCost) + '</div></div><b>' + rp(l.quantity * l.unitCost) + '</b> <button class="sm o bad" data-act="sinrm" data-v="' + i + '">✕</button></div>').join('') +
+        '<div class="row between" style="margin-top:8px"><b>Total belanja</b><b class="big" style="font-size:20px">' + rp(total) + '</b></div></div>' : '<p class="small muted">Belum ada barang di daftar.</p>') +
+      '<label>Catat di buku kas sebagai pengeluaran?</label><div class="chips" id="sin_pay">' + [['TUNAI', 'Ya · Tunai'], ['QRIS', 'Ya · QRIS'], ['', 'Tidak']].map((m) => '<button class="chip ' + (x.pay === m[0] ? 'on' : '') + '" data-act="sinpay" data-v="' + m[0] + '">' + m[1] + '</button>').join('') + '</div>' +
+      '<p class="small muted">Belanja stok memotong uang kas tapi tidak mengurangi profit (modal sudah dihitung lewat HPP saat terjual).</p>' +
+      '<label class="row" style="color:var(--text);font-size:14px"><input id="sin_upd" type="checkbox" ' + (x.upd ? 'checked' : '') + '> Perbarui harga beli produk ke harga ini</label>' +
+      '<label>Catatan</label><input id="sin_note" value="' + esc(x.note) + '">' +
+      '<button class="p full" style="margin-top:14px" data-act="sinsave"' + (x.lines.length ? '' : ' disabled') + '>Simpan barang masuk</button><button class="full o" style="margin-top:8px" data-act="close">Batal</button>');
+  }
+  function readStockIn() {
+    const x = ui.sin; if (!x) return;
+    x.store = val('sin_store'); x.note = val('sin_note'); x.date = val('sin_date') || x.date; x.pid = val('sin_pid'); x.qty = val('sin_qty'); x.cost = val('sin_cost');
+    const u = $('#sin_upd'); if (u) x.upd = u.checked;
+  }
+  function stockDetailModal(id) {
+    const e = S.data.stockEntries.find((z) => z.id === id); if (!e) return;
+    const isIn = e.kind === 'IN';
+    openModal('<h2>' + (isIn ? 'Barang masuk' : 'Koreksi stok (SO)') + '</h2><div class="small muted">' + esc(C.displayDateTime(e.timestampMillis)) + (e.store ? ' · ' + esc(e.store) : '') + '</div>' +
+      e.lines.map((l) => '<div class="li row between"><div class="grow"><b>' + esc(l.productName) + '</b><div class="small muted">Stok ' + l.before + ' → ' + l.after + (isIn ? ' · ' + l.quantity + ' × ' + rp(l.unitCost) : '') + '</div></div>' + (isIn ? '<b>' + rp(l.quantity * l.unitCost) + '</b>' : '') + '</div>').join('') +
+      (isIn ? '<div class="row between" style="margin-top:8px"><b>Total</b><b>' + rp(e.total) + '</b></div>' : '') +
+      (e.payMethod ? '<p class="small muted">Tercatat sebagai pengeluaran kas ' + esc(e.payMethod) + '.</p>' : '') + (e.note ? '<p class="small">' + esc(e.note) + '</p>' : '') +
+      '<button class="full o bad" style="margin-top:12px" data-act="stockdel" data-id="' + esc(id) + '">Hapus riwayat' + (isIn ? ' & kembalikan stok' : '') + '</button><button class="full o" style="margin-top:8px" data-act="close">Tutup</button>');
   }
   function productModal(id) {
     const p = id ? S.product(id) : null;
@@ -241,7 +307,7 @@
     openModal('<h2>' + (p ? 'Edit produk' : 'Produk baru') + '</h2><label>Nama</label><input id="f_name" value="' + esc(f.name) + '">' +
       '<label>Kategori</label><input id="f_cat" value="' + esc(f.category) + '" list="catlist"><datalist id="catlist"><option>Makanan<option>Minuman<option>Snack &amp; Lainnya<option>Bahan Add-on</datalist>' +
       '<div class="grid2"><div><label>Harga beli</label><input id="f_buy" type="number" inputmode="numeric" value="' + f.buyPrice + '"></div><div><label>Harga jual</label><input id="f_sell" type="number" inputmode="numeric" value="' + f.sellPrice + '"></div></div>' +
-      '<label>Stok</label><input id="f_stock" type="number" inputmode="numeric" value="' + f.stock + '">' +
+      '<label>' + (p ? 'Stok fisik (ubah = tercatat sebagai SO)' : 'Stok awal') + '</label><input id="f_stock" type="number" inputmode="numeric" value="' + f.stock + '">' +
       '<label>Tambahan opsional (mis. Telur / Es), kosongkan kalau tidak ada</label><input id="f_an" value="' + esc(f.addonName) + '">' +
       '<div class="grid2"><div><label>Harga tambahan</label><input id="f_ap" type="number" inputmode="numeric" value="' + f.addonPrice + '"></div><div><label>Modal tambahan</label><input id="f_ac" type="number" inputmode="numeric" value="' + f.addonCostPrice + '"></div></div>' +
       '<label>Bahan yang dikurangi stoknya</label><select id="f_ai"><option value="">(tidak ada)</option>' + ing.map((x) => '<option value="' + esc(x.id) + '"' + (x.id === f.addonIngredientProductId ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select>' +
@@ -256,12 +322,23 @@
       (t.note ? '<div class="small muted" style="margin-top:4px">' + esc(t.note) + '</div>' : '') +
       '<div class="tags"><span class="pill">' + esc(t.paymentMethod) + '</span><span class="pill b">' + esc(t.category) + '</span>' + (t.costAmount > 0 ? '<span class="pill g">HPP ' + rp(t.costAmount) + '</span>' : '') + (t.isCorrected ? '<span class="pill o">koreksi</span>' : '') + '</div></div>';
   }
+  function dateBar(allowAll) {
+    const d = ui.kasDate;
+    return '<div class="row" style="margin-bottom:12px"><button class="rbtn" style="width:42px;height:42px" data-act="dshift" data-v="-1" aria-label="Sebelumnya">‹</button>' +
+      '<input id="kas_date" type="date" value="' + esc(d || C.dateLabel(Date.now())) + '" style="text-align:center;' + (!d && allowAll ? 'color:var(--muted)' : '') + '">' +
+      '<button class="rbtn" style="width:42px;height:42px" data-act="dshift" data-v="1" aria-label="Berikutnya">›</button></div>' +
+      '<div class="chips" style="margin:-4px 0 12px"><button class="chip ' + (d === C.dateLabel(Date.now()) ? 'on' : '') + '" data-act="dtoday">Hari ini</button>' +
+      (allowAll ? '<button class="chip ' + (!d ? 'on' : '') + '" data-act="dall">Semua tanggal</button>' : '') + '</div>';
+  }
   function kasHeader() {
+    const day = ui.kasDate ? C.dayBucket(S.data.transactions, ui.kasDate) : null;
     const s = S.summary();
-    return '<div class="grid3" style="margin-bottom:12px"><div class="sc"><small><span class="dot g"></span> Tunai</small><b>' + rp(s.cashIn) + '</b></div><div class="sc"><small><span class="dot b"></span> QRIS</small><b>' + rp(s.qrisIn) + '</b></div><div class="sc"><small><span class="dot r"></span> Keluar</small><b>' + rp(s.expense) + '</b></div></div>' +
-      '<div class="card"><div class="row between"><div><div class="small muted">Est. Profit Bersih (setelah HPP)</div><b class="ok" style="font-size:22px;font-weight:600">' + rp(s.profit) + '</b></div><div style="text-align:right"><div class="small muted">HPP Modal Kantin</div><b>' + rp(s.cogs) + '</b></div></div>' +
-      '<div class="grid2" style="margin-top:10px"><div class="stat"><small>💵 Tunai di laci</small><b>' + rp(s.cashDrawer) + '</b></div><div class="stat"><small>📱 Saldo QRIS</small><b>' + rp(s.qrisBalance) + '</b></div></div>' +
-      (s.exchangeCount ? '<div class="small muted" style="margin-top:6px">Tukar cash: ' + s.exchangeCount + 'x · ' + rp(s.exchangeTotal) + '</div>' : '') + '</div>';
+    const t = day ? { cashIn: day.cashIn, qrisIn: day.qrisIn, expense: day.expense, profit: day.profit, cogs: day.cogs } : s;
+    return '<div class="grid3" style="margin-bottom:12px"><div class="sc"><small><span class="dot g"></span> Tunai</small><b>' + rp(t.cashIn) + '</b></div><div class="sc"><small><span class="dot b"></span> QRIS</small><b>' + rp(t.qrisIn) + '</b></div><div class="sc"><small><span class="dot r"></span> Keluar</small><b>' + rp(t.expense) + '</b></div></div>' +
+      '<div class="card"><div class="row between"><div><div class="small muted">Est. Profit Bersih (setelah HPP)</div><b class="ok" style="font-size:22px;font-weight:600">' + rp(t.profit) + '</b></div><div style="text-align:right"><div class="small muted">HPP Modal Kantin</div><b>' + rp(t.cogs) + '</b></div></div>' +
+      (day ? '<div class="grid2" style="margin-top:10px"><div class="stat"><small>Rental</small><b>' + rp(day.rental) + '</b></div><div class="stat"><small>Kantin</small><b>' + rp(day.canteen) + '</b></div></div>' + (day.exchangeCount ? '<div class="small muted" style="margin-top:6px">Tukar cash: ' + day.exchangeCount + 'x · ' + rp(day.exchangeTotal) + '</div>' : '') :
+        '<div class="grid2" style="margin-top:10px"><div class="stat"><small>💵 Tunai di laci</small><b>' + rp(s.cashDrawer) + '</b></div><div class="stat"><small>📱 Saldo QRIS</small><b>' + rp(s.qrisBalance) + '</b></div></div>' +
+        (s.exchangeCount ? '<div class="small muted" style="margin-top:6px">Tukar cash: ' + s.exchangeCount + 'x · ' + rp(s.exchangeTotal) + '</div>' : '')) + '</div>';
   }
   function viewKas() {
     const unpaid = S.data.kasbonEntries.filter((k) => !k.isSettled).length;
@@ -269,15 +346,17 @@
     let body = '';
     if (ui.kasTab === 'kas') {
       const F = { Semua: () => true, Pemasukan: (t) => t.type === 'INCOME', Pengeluaran: (t) => t.type === 'EXPENSE', Tunai: (t) => t.paymentMethod === 'TUNAI' && t.type !== 'EXCHANGE', QRIS: (t) => t.paymentMethod === 'QRIS' && t.type !== 'EXCHANGE', 'Tukar Cash': (t) => t.type === 'EXCHANGE' };
-      const tx = S.data.transactions.filter(F[ui.kasFilter] || F.Semua).sort((a, b) => b.timestampMillis - a.timestampMillis).slice(0, 150);
+      const day = ui.kasDate ? C.dayBucket(S.data.transactions, ui.kasDate) : null;
+      const pool = day ? day.transactions : S.data.transactions;
+      const tx = pool.filter(F[ui.kasFilter] || F.Semua).sort((a, b) => b.timestampMillis - a.timestampMillis).slice(0, 150);
       body = '<div class="hs">' + Object.keys(F).map((k) => '<button class="chip ' + (ui.kasFilter === k ? 'on' : '') + '" data-act="kfilter" data-v="' + k + '">' + k + '</button>').join('') + '</div>' +
-        (tx.map(txRow).join('') || '<p class="muted">Belum ada transaksi.</p>');
+        (tx.map(txRow).join('') || '<p class="muted">' + (day ? 'Tidak ada transaksi di tanggal ini.' : 'Belum ada transaksi.') + '</p>');
     } else if (ui.kasTab === 'kasbon') body = viewKasbon();
     else if (ui.kasTab === 'stat') body = viewStat();
     else if (ui.kasTab === 'arsip') body = viewArsip();
     else body = viewRincian();
     return '<div class="seg">' + tabs.map((t) => '<button class="' + (ui.kasTab === t[0] ? 'on' : '') + '" data-act="kastab" data-v="' + t[0] + '">' + (ui.kasTab === t[0] ? '✓ ' : '') + t[1] + '</button>').join('') + '</div>' +
-      (ui.kasTab === 'kas' ? kasHeader() : '') + body + '<button class="fab" data-act="kasmenu" aria-label="Catat">+</button>';
+      (ui.kasTab === 'kas' ? dateBar(true) + kasHeader() : ui.kasTab === 'rincian' ? dateBar(false) : '') + body + '<button class="fab" data-act="kasmenu" aria-label="Catat">+</button>';
   }
   function viewKasbon() {
     const open = S.data.kasbonEntries.filter((k) => !k.isSettled).sort((a, b) => b.createdAtMillis - a.createdAtMillis);
@@ -304,10 +383,11 @@
         '<div class="small" style="text-align:right">' + (e.cashIn ? '<div class="ok">T ' + rp(e.cashIn) + '</div>' : '') + (e.qrisIn ? '<div class="ok">Q ' + rp(e.qrisIn) + '</div>' : '') + (e.expenseOut ? '<div class="bad">-' + rp(e.expenseOut) + '</div>' : '') + '</div></div></div>').join('') || '<p class="muted">Belum ada arsip. Impor lewat Menu › Backup.</p>') + '</div>';
   }
   function viewRincian() {
-    const buckets = C.buildPeriods(S.data.transactions, ui.period, Date.now());
+    const anchor = ui.kasDate ? dateInputToMillis(ui.kasDate) : Date.now();
+    const buckets = C.buildPeriods(S.data.transactions, ui.period, anchor);
     const max = Math.max.apply(null, buckets.map((b) => b.omzet).concat([1]));
     const sel = buckets.find((b) => b.startMillis === ui.selBucket) || buckets[0];
-    const brow = (b) => '<div class="li" data-act="bucket" data-v="' + b.startMillis + '"><div class="row between"><b>' + esc(b.label) + (b === buckets[0] ? ' <span class="pill in">sekarang</span>' : '') + '</b><b>' + rp(b.omzet) + '</b></div>' +
+    const brow = (b) => '<div class="li" data-act="bucket" data-v="' + b.startMillis + '"><div class="row between"><b>' + esc(b.label) + (b === buckets[0] ? ' <span class="pill in">' + (ui.kasDate && ui.kasDate !== C.dateLabel(Date.now()) ? 'dipilih' : 'sekarang') + '</span>' : '') + '</b><b>' + rp(b.omzet) + '</b></div>' +
       '<div class="bar" style="margin:4px 0"><i style="width:' + Math.round(b.omzet / max * 100) + '%"></i></div><div class="small muted">Keluar ' + rp(b.expense) + ' · Profit ' + rp(b.profit) + ' · ' + b.incomeCount + ' trx</div></div>';
     return '<div class="chips" style="margin-bottom:10px">' + Object.keys(C.PERIODS).map((k) => '<button class="chip ' + (ui.period === k ? 'on' : '') + '" data-act="period" data-v="' + k + '">' + C.PERIODS[k].label + '</button>').join('') + '</div>' +
       '<div class="card"><h3>' + esc(sel.label) + '</h3><div class="grid2"><div class="stat"><small>Omzet</small><b>' + rp(sel.omzet) + '</b></div><div class="stat"><small>Profit est.</small><b>' + rp(sel.profit) + '</b></div>' +
@@ -410,6 +490,27 @@
     docheckout: (d) => { const p = readPay(); if (p.method === 'SPLIT' && !(p.splitCash > 0)) { toastShow('Isi bagian tunai untuk split.'); return; } S.checkoutMonitor(+d.id, Object.assign({ rentalFee: +d.fee }, p)); closeModal(); },
     kcat: (d) => { ui.kasirCat = d.v; render(); },
     addcart: (d) => addProductFlow(d.id, d.w === '1'),
+    stoktab: (d) => { ui.stokTab = d.v; render(); },
+    sinfilter: (d) => { ui.sinFilter = d.v; render(); },
+    sinopen: () => stockInModal(true),
+    sinpay: (d) => { readStockIn(); ui.sin.pay = d.v; stockInModal(); },
+    sinrm: (d) => { readStockIn(); ui.sin.lines.splice(+d.v, 1); stockInModal(); },
+    sinadd: () => {
+      readStockIn(); const x = ui.sin; const p = S.product(x.pid); const q = Math.trunc(+x.qty || 0);
+      if (!p || q <= 0) { toastShow('Pilih produk dan isi jumlah.'); return; }
+      x.lines.push({ productId: p.id, productName: p.name, quantity: q, unitCost: x.cost !== '' ? Math.max(0, +x.cost || 0) : p.buyPrice });
+      x.pid = ''; x.qty = ''; x.cost = ''; stockInModal();
+    },
+    sinsave: () => {
+      readStockIn(); const x = ui.sin;
+      if (S.addStockIn({ store: x.store, note: x.note, whenMillis: dateInputToMillis(x.date), lines: x.lines, updateBuyPrice: x.upd, payMethod: x.pay })) { ui.sin = null; closeModal(); }
+    },
+    stockdetail: (d) => stockDetailModal(d.id),
+    stockdel: (d) => openModal('<h2>Hapus riwayat ini?</h2><p>Stok dikembalikan dan catatan kas terkait ikut dihapus.</p><button class="d full" data-act="dostockdel" data-id="' + esc(d.id) + '">Hapus</button><button class="full o" style="margin-top:8px" data-act="close">Batal</button>'),
+    dostockdel: (d) => { S.deleteStockEntry(d.id); closeModal(); },
+    dshift: (d) => { const base = ui.kasDate ? dateInputToMillis(ui.kasDate) : Date.now(); const n = new Date(base); n.setDate(n.getDate() + (+d.v)); ui.kasDate = C.dateLabel(n.getTime()); render(); },
+    dtoday: () => { ui.kasDate = C.dateLabel(Date.now()); ui.selBucket = null; render(); },
+    dall: () => { ui.kasDate = ''; render(); },
     qstart: (d) => S.startMonitor(+d.id, { customerName: '', isPrepaid: d.v !== 'open', durationMinutes: d.v === 'open' ? 0 : +d.v }),
     sfilter: (d) => { ui.stokFilter = d.v; render(); },
     kfilter: (d) => { ui.kasFilter = d.v; render(); },
@@ -532,6 +633,8 @@
     if (e.target.id === 'stok_q') { ui.stokSearch = e.target.value; render(); }
   });
   document.addEventListener('change', (e) => {
+    if (e.target.id === 'sin_pid') { const pr = S.product(e.target.value); const c = $('#sin_cost'); if (pr && c && !c.value) c.value = pr.buyPrice; return; }
+    if (e.target.id === 'kas_date') { ui.kasDate = e.target.value || ''; ui.selBucket = null; render(); return; }
     const f = e.target.files && e.target.files[0]; if (!f) return;
     if (e.target.id === 'restore_file') readFile(f, (t) => openModal('<h2>Pulihkan dari backup?</h2><p>Semua data di HP ini diganti isi file, lalu dikirim ke Sheets.</p><button class="d full" id="dorestore">Ya, pulihkan</button><button class="full o" style="margin-top:8px" data-act="close">Batal</button>', (m) => { $('#dorestore', m).onclick = () => { try { toastShow(S.restoreFromJson(t)); } catch (x) { toastShow('Gagal: ' + x.message); } closeModal(); }; }));
     else if (e.target.id === 'arch_file') readFile(f, (t) => toastShow(S.importArchive(t)));

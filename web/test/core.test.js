@@ -134,3 +134,20 @@ test('order helpers: add-on, subtotal, HPP', () => {
   assert.strictEqual(list.length, 1);
   assert.strictEqual(list[0].quantity, 3);
 });
+
+test('belanja stok memotong kas tapi tidak profit; dayBucket per tanggal', () => {
+  const C = require('../js/core.js');
+  const t = (o) => C.newTx(Object.assign({ timestampMillis: new Date(2026, 11, 5, 10).getTime() }, o));
+  const txs = [
+    t({ type: 'INCOME', paymentMethod: 'TUNAI', category: 'Kasir', amount: 10000, costAmount: 4000 }),
+    t({ type: 'EXPENSE', paymentMethod: 'TUNAI', category: C.STOCK_CATEGORY, amount: 30000 }),
+    t({ type: 'EXPENSE', paymentMethod: 'TUNAI', category: 'Lainnya', amount: 1000 }),
+    t({ type: 'INCOME', paymentMethod: 'TUNAI', category: 'Rental', amount: 6000, timestampMillis: new Date(2026, 11, 6, 10).getTime() })
+  ];
+  const s = C.computeSummary(txs, []);
+  assert.equal(s.cashDrawer, 10000 + 6000 - 31000);
+  assert.equal(s.profit, 16000 - 4000 - 1000);
+  const d = C.dayBucket(txs, '2026-12-05');
+  assert.equal(d.transactions.length, 3); assert.equal(d.canteen, 10000); assert.equal(d.rental, 0); assert.equal(d.profit, 10000 - 4000 - 1000);
+  assert.equal(C.dayBucket(txs, '2026-12-06').rental, 6000);
+});
