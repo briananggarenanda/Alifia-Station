@@ -50,7 +50,6 @@
     sync: { state: 'idle', message: '' },   // idle | syncing | ok | error | offline | conflict
     conflict: null,
     runtimeError: '',
-    offlineOverride: false,
     modalOpen: false,
     toastMsg: null,
     listeners: [],
@@ -100,7 +99,7 @@
       const st = Store.sync.state;
       if (st === 'error') return { kind: 'fault', title: 'SINKRON GAGAL', msg: Store.sync.message, form: true, retry: true };
       if (st === 'conflict') return { kind: 'fault', title: 'DATA BERBEDA DENGAN SERVER', msg: Store.sync.message, retry: true };
-      if (st === 'offline' && !Store.offlineOverride) return { kind: 'fault', title: 'TIDAK ADA INTERNET', msg: 'Transaksi dikunci supaya tidak ada data yang tertinggal di satu HP saja. Nyalakan internet, sistem mencoba lagi otomatis.', retry: true, override: true };
+      if (st === 'offline') return { kind: 'fault', title: 'TIDAK ADA INTERNET', msg: 'Transaksi dikunci supaya tidak ada data yang tertinggal di satu HP saja. Nyalakan internet, sistem mencoba lagi otomatis.', retry: true };
       if (!Sync.everOk && st !== 'ok' && st !== 'offline') return { kind: 'wait', title: 'Menyinkronkan data terbaru...', msg: 'Tunggu sebentar sebelum mencatat transaksi.' };
       return null;
     },
@@ -647,7 +646,7 @@
     start() {
       const go = () => { if (Sync.configured()) Sync.run(); };
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') go(); else Store.persist(true); });
-      window.addEventListener('online', () => { Store.offlineOverride = false; go(); });
+      window.addEventListener('online', () => { go(); });
       window.addEventListener('pagehide', () => Store.persist(true));
       let n = 0;
       Sync.poll = setInterval(() => { n++; if (document.visibilityState !== 'visible') return; if (Store.lock() || n % 3 === 0) go(); }, 15000);

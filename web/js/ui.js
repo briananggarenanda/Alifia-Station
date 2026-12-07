@@ -55,7 +55,7 @@
     const dirty = S.meta.dirty;
     const state = !Y.configured() ? '' : st.state === 'idle' ? (dirty ? 'pending' : 'ok') : st.state === 'ok' && dirty ? 'pending' : st.state;
     const syncLabel = { '': 'Atur sync', ok: 'Tersinkron', pending: 'Menunggu', syncing: 'Sinkron...', offline: 'Offline', error: 'Gagal sync', conflict: 'Konflik' }[state] || 'Sync';
-    $('#top').innerHTML = (S.offlineOverride && st.state === 'offline' ? '<div class="offline-banner" style="width:100%;flex-basis:100%">MODE DARURAT OFFLINE: data digabung saat internet kembali</div>' : '') + '<div class="ttl"><h1>' + esc(t[0]) + '</h1><p>' + esc(t[1]) + '</p></div>' +
+    $('#top').innerHTML = '<div class="ttl"><h1>' + esc(t[0]) + '</h1><p>' + esc(t[1]) + '</p></div>' +
       (S.meta.initialized ? '<button class="rbtn" data-act="recap" aria-label="Rekap">' + IC.share + '</button>' : '') +
       '<button class="spill ' + esc(state || 'none') + '" data-act="syncnow" aria-label="Sinkron">' + IC.sync + '<span>' + esc(syncLabel) + '</span></button>';
     document.body.dataset.theme = 'minimalis';
@@ -470,7 +470,6 @@
       (L.kind === 'wait' ? '' : '<p><b>Semua transaksi dikunci sampai masalah ini beres.</b></p>') +
       (L.retry ? '<button data-act="lkretry">Coba sinkron lagi</button>' : '') + form +
       (L.reload ? '<button data-act="lkreload">Muat ulang aplikasi</button>' : '') +
-      (L.override ? '<button class="o" data-act="lkoverride">Darurat: lanjut offline (data digabung saat online)</button>' : '') +
       (L.kind === 'wait' ? '' : '<button class="o" data-act="export">Unduh backup JSON</button>') +
       '<div class="stamp">Terakhir tersinkron: ' + esc(S.meta.lastSyncMillis ? C.displayDateTime(S.meta.lastSyncMillis) : 'belum pernah') + (S.meta.dirty ? ' · ada transaksi belum terkirim' : '') + '</div></div>';
   }
@@ -590,7 +589,6 @@
     doreset: () => { S.resetLocal(); closeModal(); ui.tab = 'home'; render(); },
     lkretry: () => Y.run({ manual: true }),
     lkreload: () => location.reload(),
-    lkoverride: () => { S.offlineOverride = true; S.emit(); },
     lksave: () => { S.saveSyncConfig(val('lk_url'), val('lk_tok')); if (Y.configured()) Y.run({ manual: true }); S.emit(); },
     archive: () => {
       toastShow('Mengarsipkan...');

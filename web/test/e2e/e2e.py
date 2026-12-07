@@ -52,6 +52,12 @@ try:
         check('Overlay hilang setelah pulih', not overlay(a) and not locked(a))
         check('Bisa catat lagi setelah pulih', try_tx(a, 3000) == 'ok'); settle(a)
 
+        a.context.set_offline(True); a.evaluate("window.dispatchEvent(new Event('offline'));__alifia.Y.run({manual:true})"); settle(a, 800)
+        check('Offline: layar peringatan + transaksi ditolak', overlay(a) and try_tx(a, 8888) == 'locked' and a.evaluate("__alifia.S.sync.state") == 'offline')
+        check('Offline: tidak ada tombol darurat', a.locator('[data-act=lkoverride]').count() == 0)
+        a.context.set_offline(False); a.evaluate("__alifia.Y.run({manual:true})"); settle(a, 1500)
+        check('Online lagi: kunci terbuka', not overlay(a))
+
         # 3. HP B tarik data terakhir
         bp = B.new_page(); bp.errs = []; bp.on('pageerror', lambda e: bp.errs.append(str(e)))
         bp.goto(BASE); bp.wait_for_timeout(400)
