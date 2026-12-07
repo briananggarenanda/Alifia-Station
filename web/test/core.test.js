@@ -151,3 +151,34 @@ test('belanja stok memotong kas tapi tidak profit; dayBucket per tanggal', () =>
   assert.equal(d.transactions.length, 3); assert.equal(d.canteen, 10000); assert.equal(d.rental, 0); assert.equal(d.profit, 10000 - 4000 - 1000);
   assert.equal(C.dayBucket(txs, '2026-12-06').rental, 6000);
 });
+
+test('hapus lalu Gabungkan: data yang dihapus tidak hidup lagi (tombstone)', () => {
+  const C = require('../js/core.js');
+  const mk = (id) => C.newTx({ id, title: id, amount: 1000 });
+  const remote = { products: [], monitors: [], transactions: [mk('a'), mk('b')], kasbonEntries: [], archiveEntries: [], stockEntries: [], deleted: [], monthSummaries: [] };
+  const local = { products: [], monitors: [], transactions: [mk('a')], kasbonEntries: [], archiveEntries: [], stockEntries: [], deleted: [{ k: 'tx', id: 'b', at: Date.now() }], monthSummaries: [] };
+  const m = C.mergeUnion(local, remote);
+  assert.deepEqual(m.transactions.map((t) => t.id), ['a']);
+  assert.equal(m.deleted.length, 1);
+  // sebaliknya: remote yang menghapus
+  const m2 = C.mergeUnion(Object.assign({}, remote, { deleted: [] }), Object.assign({}, local, { transactions: [mk('a')] }));
+  assert.deepEqual(m2.transactions.map((t) => t.id), ['a']);
+});
+
+test('arsip bulanan: saldo total tetap sama setelah transaksi lama diarsipkan', () => {
+  const C = require('../js/core.js');
+  const now = new Date(2026, 11, 7, 10).getTime();
+  const mk = (y, m, d, o) => C.newTx(Object.assign({ timestampMillis: new Date(y, m, d, 12).getTime(), type: 'INCOME', paymentMethod: 'TUNAI', category: 'Kasir', amount: 10000, costAmount: 4000 }, o));
+  const txs = [mk(2026, 8, 5), mk(2026, 8, 20, { paymentMethod: 'QRIS' }), mk(2026, 9, 3), mk(2026, 10, 15, { type: 'EXPENSE', category: 'Operasional', amount: 3000 }),
+    mk(2026, 11, 6), mk(2026, 8, 9, { type: 'EXCHANGE', paymentMethod: 'QRIS', amount: 20000 })];
+  const before = C.computeSummary(txs, []);
+  const plan = C.planArchive(txs, now, 60);
+  assert.deepEqual(plan.map((g) => g.month), ['2026-09']);               // Sep penuh sudah > 60 hari; Okt belum
+  assert.equal(plan[0].txs.length, 3);
+  let months = [];
+  plan.forEach((g) => { months = C.addMonthSummary(months, C.summarizeMonth(g.month, g.txs)); });
+  const keep = txs.filter((t) => !plan[0].txs.includes(t));
+  const after = C.computeSummary(keep, [], months);
+  ['cashIn', 'qrisIn', 'expense', 'cogs', 'cashDrawer', 'qrisBalance', 'profit', 'exchangeTotal'].forEach((k) => assert.equal(after[k], before[k], k));
+  assert.equal(C.normalizePayload({ monthSummaries: months }).monthSummaries[0].month, '2026-09');
+});

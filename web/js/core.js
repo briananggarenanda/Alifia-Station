@@ -164,11 +164,13 @@
     else if (String(tx.category).toLowerCase() === 'kasir') acc.canteen += tx.amount;
     else acc.other += tx.amount;
   }
-  function computeSummary(transactions, kasbon) {
+  const SUM_KEYS = ['cashIn', 'qrisIn', 'expense', 'cogs', 'unCash', 'unQris', 'unExp', 'rental', 'canteen', 'other', 'cashExpense', 'qrisExpense', 'exchangeTotal', 'exchangeCount', 'stockExpense'];
+  function computeSummary(transactions, kasbon, months) {
     const s = {
       cashIn: 0, qrisIn: 0, expense: 0, cogs: 0, unCash: 0, unQris: 0, unExp: 0, rental: 0, canteen: 0, other: 0,
       cashExpense: 0, qrisExpense: 0, exchangeTotal: 0, exchangeCount: 0, unpaidKasbonTotal: 0, unpaidKasbonCount: 0, stockExpense: 0
     };
+    (months || []).forEach((m) => SUM_KEYS.forEach((k) => { s[k] += Number(m[k]) || 0; }));
     transactions.forEach((tx) => {
       const unit = String(tx.category).toLowerCase() === 'belum dirinci';
       if (tx.type === 'EXCHANGE') { s.exchangeTotal += tx.amount; s.exchangeCount++; }
@@ -331,10 +333,16 @@
         unitCost: num(l.unitCost, 0), before: Math.trunc(num(l.before, 0)), after: Math.trunc(num(l.after, 0)) })),
       total: num(o.total, 0), payMethod: str(o.payMethod, ''), txId: str(o.txId, '')
     }));
+    const deleted = arr('deleted').map((o) => ({ k: str(o.k, ''), id: str(o.id, ''), at: num(o.at, Date.now()) })).filter((o) => o.k && o.id);
+    const monthSummaries = arr('monthSummaries').map((o) => {
+      const m = { id: str(o.id, 'm_' + str(o.month, '')), month: str(o.month, ''), txCount: Math.trunc(num(o.txCount, 0)), incomeCount: Math.trunc(num(o.incomeCount, 0)), archivedAt: num(o.archivedAt, Date.now()) };
+      SUM_KEYS.forEach((k) => { m[k] = num(o[k], 0); });
+      return m;
+    }).filter((m) => /^\d{4}-\d{2}$/.test(m.month));
     const settings = data.settings && typeof data.settings === 'object' ? data.settings : null;
     return {
       revision: Math.trunc(num(root.revision != null ? root.revision : data.revision, 1)), products, monitors, transactions, kasbonEntries,
-      archiveEntries, stockEntries, settings
+      archiveEntries, stockEntries, deleted, monthSummaries, settings
     };
   }
   function encodePayload(state, settings, revision) {
@@ -342,10 +350,12 @@
       app: 'Alifia Station', version: 'web-1.0', revision: revision, exportedAtMillis: Date.now(),
       products: state.products, monitors: state.monitors, transactions: state.transactions,
       kasbonEntries: state.kasbonEntries, archiveEntries: state.archiveEntries, stockEntries: state.stockEntries || [],
+      deleted: state.deleted || [], monthSummaries: state.monthSummaries || [],
       settings: { ratePs3: settings.ratePs3, ratePs3TwoHours: settings.ratePs3TwoHours }
     };
   }
   /** Gabungkan data lokal & server berdasarkan id; kalau id sama, versi lokal menang. */
+  const TOMB_KEEP_MS = 90 * 24 * 3600 * 1000;
   function mergeUnion(local, remote) {
     const byId = (a, b, key) => {
       const map = new Map();
@@ -353,16 +363,58 @@
       a.forEach((x) => map.set(x[key], x));
       return Array.from(map.values());
     };
+    // catatan penghapusan dari dua sisi digabung; data yang pernah dihapus tidak dihidupkan lagi
+    const tm = new Map();
+    (remote.deleted || []).concat(local.deleted || []).forEach((t) => tm.set(t.k + ':' + t.id, t));
+    const tombs = Array.from(tm.values()).filter((t) => Date.now() - t.at < TOMB_KEEP_MS);
+    const gone = (k) => new Set(tombs.filter((t) => t.k === k).map((t) => t.id));
+    const gTx = gone('tx'), gKb = gone('kb'), gProd = gone('prod'), gStk = gone('stk');
     return {
-      products: byId(local.products, remote.products, 'id').sort((x, y) => x.sortOrder - y.sortOrder),
+      products: byId(local.products, remote.products, 'id').filter((x) => !gProd.has(x.id)).sort((x, y) => x.sortOrder - y.sortOrder),
       monitors: byId(local.monitors, remote.monitors, 'monitorId').sort((x, y) => x.monitorId - y.monitorId),
-      transactions: byId(local.transactions, remote.transactions, 'id').sort((x, y) => y.timestampMillis - x.timestampMillis),
-      kasbonEntries: byId(local.kasbonEntries, remote.kasbonEntries, 'id'),
+      transactions: byId(local.transactions, remote.transactions, 'id').filter((x) => !gTx.has(x.id)).sort((x, y) => y.timestampMillis - x.timestampMillis),
+      kasbonEntries: byId(local.kasbonEntries, remote.kasbonEntries, 'id').filter((x) => !gKb.has(x.id)),
       archiveEntries: byId(local.archiveEntries, remote.archiveEntries, 'id'),
-      stockEntries: byId(local.stockEntries || [], remote.stockEntries || [], 'id').sort((x, y) => y.timestampMillis - x.timestampMillis)
+      stockEntries: byId(local.stockEntries || [], remote.stockEntries || [], 'id').filter((x) => !gStk.has(x.id)).sort((x, y) => y.timestampMillis - x.timestampMillis),
+      monthSummaries: byId(local.monthSummaries || [], remote.monthSummaries || [], 'month'),
+      deleted: tombs
     };
   }
-
+  /** Rencana arsip: bulan-bulan penuh yang sudah lebih tua dari keepDays. Mengembalikan [{month, txs}] urut lama→baru. */
+  function planArchive(transactions, nowMs, keepDays) {
+    const cutoff = nowMs - (keepDays == null ? 60 : keepDays) * 86400000;
+    const groups = new Map();
+    transactions.forEach((t) => {
+      const d = new Date(t.timestampMillis);
+      const monthEnd = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
+      if (monthEnd > cutoff) return;
+      const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(t);
+    });
+    return Array.from(groups.keys()).sort().map((month) => ({ month, txs: groups.get(month) }));
+  }
+  /** Ringkasan satu bulan dari daftar transaksinya (dipakai sebagai saldo awal setelah arsip). */
+  function summarizeMonth(month, txs) {
+    const sm = computeSummary(txs, []);
+    const m = { id: 'm_' + month, month, txCount: txs.length, incomeCount: txs.filter((t) => t.type !== 'EXPENSE' && t.type !== 'EXCHANGE').length, archivedAt: Date.now() };
+    SUM_KEYS.forEach((k) => { m[k] = sm[k]; });
+    return m;
+  }
+  function addMonthSummary(list, add) {
+    const cur = list.find((m) => m.month === add.month);
+    if (!cur) return list.concat([add]);
+    return list.map((m) => { if (m.month !== add.month) return m; const o = Object.assign({}, m, { txCount: m.txCount + add.txCount, incomeCount: m.incomeCount + add.incomeCount, archivedAt: add.archivedAt }); SUM_KEYS.forEach((k) => { o[k] = m[k] + add[k]; }); return o; });
+  }
+  function encodePayload(state, settings, revision) {
+    return {
+      app: 'Alifia Station', version: 'web-1.0', revision: revision, exportedAtMillis: Date.now(),
+      products: state.products, monitors: state.monitors, transactions: state.transactions,
+      kasbonEntries: state.kasbonEntries, archiveEntries: state.archiveEntries, stockEntries: state.stockEntries || [],
+      deleted: state.deleted || [], monthSummaries: state.monthSummaries || [],
+      settings: { ratePs3: settings.ratePs3, ratePs3TwoHours: settings.ratePs3TwoHours }
+    };
+  }
   // ---------- Rekap WhatsApp ----------
   function buildRecap(state, settings, now) {
     const today = buildPeriods(state.transactions, 'HARI', now)[0];
@@ -398,7 +450,7 @@
     calculateFee, calculateOpenFeeMillis, openRentalFee, DEFAULT_RATE_1H, DEFAULT_RATE_2H,
     orderLineUnitPrice, orderSubtotal, orderTotalCost, orderTitle, mergeOrderInto, parseOrders, encodeOrders,
     ID_TELUR, ID_ES, starterProducts, starterMonitors, starterCashSummary, newMonitor, newTx,
-    computeSummary, computeInsights, PERIODS, buildPeriods, dayBucket, shortLabel, STOCK_CATEGORY, isStockBuy,
+    computeSummary, computeInsights, PERIODS, buildPeriods, dayBucket, planArchive, summarizeMonth, addMonthSummary, SUM_KEYS, shortLabel, STOCK_CATEGORY, isStockBuy,
     normalizePayload, encodePayload, mergeUnion, buildRecap
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.AlifiaCore;
