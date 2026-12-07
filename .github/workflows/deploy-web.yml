@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths: ['web/**', '.github/workflows/deploy-web.yml']
+  pull_request:
+    paths: ['web/**', 'apps-script/**', '.github/workflows/deploy-web.yml']
   workflow_dispatch:
 
 permissions:
@@ -24,9 +26,15 @@ jobs:
         with:
           node-version: 20
       - run: node --test web/test/core.test.js
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install playwright && playwright install --with-deps chromium
+      - run: python web/test/e2e/e2e.py
 
   deploy:
     needs: test
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
