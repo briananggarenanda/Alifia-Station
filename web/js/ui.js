@@ -423,6 +423,17 @@
       '<button class="p full" style="margin-top:14px" data-act="savetx" data-id="' + esc(id) + '">Simpan koreksi</button><button class="full o bad" style="margin-top:8px" data-act="deltx" data-id="' + esc(id) + '">Hapus transaksi</button><button class="full o" style="margin-top:8px" data-act="close">Tutup</button>');
   }
 
+  function healthCard() {
+    const payload = JSON.stringify(C.encodePayload(S.data, S.settings, S.meta.revision));
+    const kb = Math.round(payload.length / 1024);
+    const plan = C.planArchive(S.data.transactions, Date.now(), 60);
+    const n = plan.reduce((a, g) => a + g.txs.length, 0);
+    const arch = (S.data.monthSummaries || []).map((m) => m.month).join(', ');
+    return '<div class="card"><h3>Kesehatan data</h3><div class="small muted">Ukuran data: ' + kb + ' KB · ' + S.data.transactions.length + ' transaksi aktif · Rev ' + S.meta.revision +
+      (arch ? '<br>Sudah diarsipkan: ' + esc(arch) : '') + '</div>' +
+      (n ? '<p class="small">Ada ' + n + ' transaksi dari ' + plan.length + ' bulan lama yang bisa diarsipkan ke tab Sheets (saldo & laba tidak berubah).</p><button class="full" data-act="archive">Arsipkan bulan lama</button>' : '<p class="small muted">Belum ada bulan lama yang perlu diarsipkan.</p>') + '</div>';
+  }
+
   // ---------- Menu ----------
   function viewMenu() {
     const st = S.settings, m = S.meta;
@@ -431,9 +442,8 @@
       '<div class="small ' + (S.sync.state === 'error' ? 'bad' : 'muted') + '">' + esc(S.sync.message || m.lastSyncStatus) + ' · terakhir ' + esc(last) + ' · Rev ' + m.revision + (m.dirty ? ' · ada perubahan belum terkirim' : '') + '</div>' +
       '<label>URL Apps Script</label><input id="s_url" value="' + esc(st.syncUrl) + '" placeholder="https://script.google.com/macros/s/.../exec">' +
       '<label>Token (ALIFIA_TOKEN)</label><input id="s_tok" type="password" autocomplete="off" value="' + esc(st.syncToken) + '">' +
-      '<label class="row" style="color:var(--text);font-size:14px"><input id="s_auto" type="checkbox" style="width:auto" ' + (st.autoSync ? 'checked' : '') + '> Sinkron otomatis</label>' +
       '<div class="grid2" style="margin-top:10px"><button class="p" data-act="savesync">Simpan & sinkron</button><button data-act="syncnow">Sinkron sekarang</button></div>' +
-      '<p class="small muted">Satu HP dipakai aktif dalam satu waktu. Buka di HP lain, data terbaru ditarik otomatis.</p></div>' +
+      '<p class="small muted">Sinkron selalu otomatis. Kalau gagal, semua transaksi dikunci sampai beres.</p></div>' + healthCard() +
       '<div class="card"><h3>Tarif rental</h3><div class="grid2"><div><label>1 jam</label><input id="r_1" type="number" inputmode="numeric" value="' + st.ratePs3 + '"></div><div><label>2 jam</label><input id="r_2" type="number" inputmode="numeric" value="' + st.ratePs3TwoHours + '"></div></div>' +
       '<button class="full" style="margin-top:10px" data-act="saverates">Simpan tarif</button></div>' +
       '<div class="card"><h3>Backup</h3><div class="grid2"><button data-act="export">Unduh JSON</button><button data-act="copyjson">Salin JSON</button></div>' +
@@ -445,14 +455,23 @@
       '<p class="small muted" style="text-align:center">Alifia Station Web 1.0</p>';
   }
 
-  // ---------- Modal sinkron konflik ----------
-  function conflictModal() {
-    const c = S.conflict; if (!c) return;
-    const r = c.remote;
-    openModal('<h2>Data di server berbeda</h2><p>Ada perubahan di HP ini <b>dan</b> versi lebih baru di Google Sheets (Rev ' + r.revision + ' · ' + r.transactions.length + ' kas, ' + r.kasbonEntries.length + ' kasbon). Mau pakai yang mana?</p>' +
-      '<button class="p full" data-act="cf" data-v="merge">Gabungkan keduanya (disarankan)</button><p class="small muted">Data dari dua sisi dipertahankan berdasarkan ID; kalau sama, versi HP ini menang.</p>' +
-      '<button class="full" data-act="cf" data-v="server">Pakai data server (buang perubahan HP ini)</button>' +
-      '<button class="full o" style="margin-top:8px" data-act="cf" data-v="local">Timpa server dengan data HP ini</button>');
+  // ---------- Kunci transaksi (layar peringatan besar) ----------
+  function renderLock() {
+    const el = $('#lock'); const L = S.lock();
+    if (!L) { if (!el.hidden) { el.hidden = true; el.innerHTML = ''; el.dataset.sig = ''; } return; }
+    const sig = L.kind + '|' + L.title + '|' + L.msg + '|' + S.sync.state;
+    if (!el.hidden && el.dataset.sig === sig) return;
+    const keep = { u: ($('#lk_url') || {}).value, t: ($('#lk_tok') || {}).value };
+    el.dataset.sig = sig; el.hidden = false; el.className = L.kind === 'wait' ? 'wait' : '';
+    const form = L.form ? '<label>URL Apps Script</label><input id="lk_url" value="' + esc(keep.u != null ? keep.u : S.settings.syncUrl) + '">' +
+      '<label>Token</label><input id="lk_tok" type="password" autocomplete="off" value="' + esc(keep.t != null ? keep.t : S.settings.syncToken) + '">' +
+      '<button data-act="lksave">Simpan & coba lagi</button>' : '';
+    el.innerHTML = '<div class="box"><div class="big">' + (L.kind === 'wait' ? '⏳' : '⛔') + '</div><h1>' + esc(L.title) + '</h1><p>' + esc(L.msg) + '</p>' +
+      (L.kind === 'wait' ? '' : '<p><b>Semua transaksi dikunci sampai masalah ini beres.</b></p>') +
+      (L.retry ? '<button data-act="lkretry">Coba sinkron lagi</button>' : '') + form +
+      (L.reload ? '<button data-act="lkreload">Muat ulang aplikasi</button>' : '') +
+      (L.kind === 'wait' ? '' : '<button class="o" data-act="export">Unduh backup JSON</button>') +
+      '<div class="stamp">Terakhir tersinkron: ' + esc(S.meta.lastSyncMillis ? C.displayDateTime(S.meta.lastSyncMillis) : 'belum pernah') + (S.meta.dirty ? ' · ada transaksi belum terkirim' : '') + '</div></div>';
   }
 
   // ---------- Handlers ----------
@@ -557,7 +576,7 @@
     sharerecap: () => { window.open('https://wa.me/?text=' + encodeURIComponent(ui.recapText), '_blank'); },
     copyrecap: () => copyText(ui.recapText, 'Rekap disalin.'),
 
-    savesync: () => { S.saveSyncConfig(val('s_url'), val('s_tok'), $('#s_auto').checked); if (Y.configured()) Y.run({ manual: true }); else toastShow('Pengaturan disimpan.'); },
+    savesync: () => { S.saveSyncConfig(val('s_url'), val('s_tok')); if (Y.configured()) Y.run({ manual: true }); else toastShow('Pengaturan disimpan.'); },
     saverates: () => S.saveRates(num('r_1'), num('r_2')),
     export: () => {
       const b = new Blob([S.exportJson()], { type: 'application/json' }); const a = document.createElement('a');
@@ -568,10 +587,16 @@
     notif: () => { if (!window.Notification) { toastShow('Browser ini tidak mendukung notifikasi.'); return; } Notification.requestPermission().then((r) => toastShow(r === 'granted' ? 'Notifikasi aktif.' : 'Notifikasi tidak diizinkan.')); },
     reset: () => openModal('<h2>Hapus data di HP ini?</h2><p>Perubahan yang belum terkirim ke Sheets akan hilang. Data di Sheets tetap aman.</p><button class="d full" data-act="doreset">Ya, hapus</button><button class="full o" style="margin-top:8px" data-act="close">Batal</button>'),
     doreset: () => { S.resetLocal(); closeModal(); ui.tab = 'home'; render(); },
-    cf: (d) => { closeModal(); Y.resolveConflict(d.v); },
+    lkretry: () => Y.run({ manual: true }),
+    lkreload: () => location.reload(),
+    lksave: () => { S.saveSyncConfig(val('lk_url'), val('lk_tok')); if (Y.configured()) Y.run({ manual: true }); S.emit(); },
+    archive: () => {
+      toastShow('Mengarsipkan...');
+      Y.archiveOld(60).then((m) => toastShow(m), (e) => toastShow('Gagal: ' + e.message));
+    },
     setupfresh: () => S.startFresh(),
     setuppull: async () => {
-      S.saveSyncConfig(val('su_url'), val('su_tok'), true);
+      S.saveSyncConfig(val('su_url'), val('su_tok'));
       if (!Y.configured()) { toastShow('Isi URL dan token dulu.'); return; }
       await Y.run({ manual: true });
       if (!S.meta.initialized) toastShow(S.sync.state === 'error' || S.sync.state === 'offline' ? S.sync.message : 'Server masih kosong. Pilih "Mulai dengan data awal".');
@@ -617,7 +642,7 @@
       preserveFocus(() => { v.innerHTML = html; });
       v.scrollTop = top;
     }
-    if (S.conflict && $('#modal').hidden) conflictModal();
+    renderLock();
     if (S.toastMsg && S.toastMsg.at > (render.lastToast || 0)) { render.lastToast = S.toastMsg.at; toastShow(S.toastMsg.msg); }
   }
 
@@ -625,7 +650,7 @@
     const el = e.target.closest('[data-act]');
     if (el) {
       const a = el.dataset.act;
-      if (a !== 'tx' || !e.target.closest('button')) { if (act[a]) { e.preventDefault(); act[a](el.dataset, el); } }
+      if (a !== 'tx' || !e.target.closest('button')) { if (act[a]) { e.preventDefault(); try { const r = act[a](el.dataset, el); if (r && r.catch) r.catch((x) => { if (!x || !x.locked) throw x; }); } catch (x) { if (!x || !x.locked) throw x; } } }
       return;
     }
     if (e.target.id === 'modal') closeModal();

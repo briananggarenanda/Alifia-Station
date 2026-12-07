@@ -93,3 +93,18 @@ pre.recap{background:var(--chip);border-radius:14px;padding:12px;white-space:pre
 .spill.error,.spill.offline{background:var(--bad-soft);border-color:#e6a3a3;color:var(--bad)}
 .spill.syncing svg{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
 @media(max-width:420px){#top h1{font-size:21px;white-space:nowrap}#top p{font-size:11.5px}.rbtn{width:42px;height:42px}.spill{height:42px;padding:0 11px 0 9px;font-size:12.5px}}
+
+/* Kunci transaksi: layar peringatan besar */
+#lock{position:fixed;inset:0;z-index:99999;background:rgba(127,29,29,.97);color:#fff;display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto;-webkit-overflow-scrolling:touch}
+#lock[hidden]{display:none}
+#lock.wait{background:rgba(31,41,55,.96)}
+#lock .box{width:100%;max-width:440px;text-align:center}
+#lock .big{font-size:64px;line-height:1}
+#lock h1{font-size:26px;line-height:1.15;margin:12px 0 8px;font-weight:900;letter-spacing:.2px}
+#lock p{font-size:16px;margin:6px 0 14px;opacity:.95}
+#lock button{width:100%;min-height:50px;font-size:16px;font-weight:800;border-radius:12px;border:0;margin-top:8px;background:#fff;color:#7f1d1d}
+#lock button.o{background:transparent;color:#fff;border:2px solid rgba(255,255,255,.7)}
+#lock input{width:100%;margin-top:6px;padding:12px;border-radius:10px;border:0;font-size:15px;color:#111}
+#lock label{display:block;text-align:left;font-size:12px;margin-top:10px;opacity:.9}
+#lock .stamp{font-size:12px;opacity:.8;margin-top:10px}
+.offline-banner{background:#b91c1c;color:#fff;font-weight:800;text-align:center;padding:6px 10px;font-size:13px}
