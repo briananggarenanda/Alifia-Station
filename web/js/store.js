@@ -37,7 +37,7 @@
     theme: 'minimalis', syncUrl: '', syncToken: '', autoSync: true,
     ratePs3: C.DEFAULT_RATE_1H, ratePs3TwoHours: C.DEFAULT_RATE_2H
   });
-  const emptyData = () => ({ products: [], monitors: C.starterMonitors(), transactions: [], kasbonEntries: [], archiveEntries: [], stockEntries: [] });
+  const emptyData = () => ({ products: [], monitors: C.starterMonitors(), transactions: [], kasbonEntries: [], archiveEntries: [], stockEntries: [], deleted: [], monthSummaries: [] });
   const defaultMeta = () => ({
     initialized: false, revision: 0, dirty: false, mutations: 0, outbox: [], lastSyncMillis: 0, lastSyncStatus: 'Belum disinkronkan', alertFlags: {}
   });
@@ -49,6 +49,8 @@
     cart: [],
     sync: { state: 'idle', message: '' },   // idle | syncing | ok | error | offline | conflict
     conflict: null,
+    runtimeError: '',
+    offlineOverride: false,
     modalOpen: false,
     toastMsg: null,
     listeners: [],
@@ -69,24 +71,42 @@
         console.warn('Penyimpanan lokal gagal dibuka:', e);
         Store.persistBroken = true;
       }
+      try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* abaikan */ }
       Store.ready = true;
       Store.emit();
     },
+    _tomb(d, kind, id) { (d.deleted = d.deleted || []).push({ k: kind, id, at: Date.now() }); },
     _saveTimer: null,
     persist(now) {
       if (Store.persistBroken || !idb.db) return;
       const run = () => {
         Store._saveTimer = null;
-        idb.set('data', Store.data).catch(console.error);
-        idb.set('settings', Store.settings).catch(console.error);
-        idb.set('meta', Store.meta).catch(console.error);
+        const fail = (e) => { console.error(e); if (!Store.persistBroken) { Store.persistBroken = true; Store.emit(); } };
+        idb.set('data', Store.data).catch(fail);
+        idb.set('settings', Store.settings).catch(fail);
+        idb.set('meta', Store.meta).catch(fail);
       };
       if (now) { clearTimeout(Store._saveTimer); run(); return; }
       if (!Store._saveTimer) Store._saveTimer = setTimeout(run, 250);
     },
 
     /** Semua perubahan data lewat sini: tandai belum tersinkron, catat event, simpan, render, jadwalkan sync. */
+    /** Kunci global: selama ada masalah apa pun, tidak ada transaksi yang boleh dicatat. */
+    lock() {
+      if (!Store.ready || !Store.meta.initialized) return null;
+      if (Store.persistBroken) return { kind: 'fault', title: 'PENYIMPANAN HP BERMASALAH', msg: 'Data tidak bisa disimpan di HP ini. Transaksi baru bisa hilang. Jangan dipakai dulu; unduh backup lalu muat ulang atau pakai browser lain.' };
+      if (Store.runtimeError) return { kind: 'fault', title: 'TERJADI KESALAHAN APLIKASI', msg: Store.runtimeError, reload: true };
+      if (!Sync.configured()) return { kind: 'fault', title: 'SINKRON BELUM DIATUR', msg: 'Isi URL Apps Script dan token supaya semua transaksi tersimpan di Google Sheets.', form: true };
+      const st = Store.sync.state;
+      if (st === 'error') return { kind: 'fault', title: 'SINKRON GAGAL', msg: Store.sync.message, form: true, retry: true };
+      if (st === 'conflict') return { kind: 'fault', title: 'DATA BERBEDA DENGAN SERVER', msg: Store.sync.message, retry: true };
+      if (st === 'offline' && !Store.offlineOverride) return { kind: 'fault', title: 'TIDAK ADA INTERNET', msg: 'Transaksi dikunci supaya tidak ada data yang tertinggal di satu HP saja. Nyalakan internet, sistem mencoba lagi otomatis.', retry: true, override: true };
+      if (!Sync.everOk && st !== 'ok' && st !== 'offline') return { kind: 'wait', title: 'Menyinkronkan data terbaru...', msg: 'Tunggu sebentar sebelum mencatat transaksi.' };
+      return null;
+    },
     mutate(fn, events) {
+      const L = Store.lock();
+      if (L) { Store.emit(); const e = new Error('Ditolak: ' + L.title); e.locked = true; throw e; }
       fn(Store.data);
       Store.meta.dirty = true;
       Store.meta.mutations++;
@@ -102,7 +122,7 @@
     // ---------- lookup ----------
     product(id) { return Store.data.products.find((p) => p.id === id); },
     monitor(id) { return Store.data.monitors.find((m) => m.monitorId === id); },
-    summary() { return C.computeSummary(Store.data.transactions, Store.data.kasbonEntries); },
+    summary() { return C.computeSummary(Store.data.transactions, Store.data.kasbonEntries, Store.data.monthSummaries); },
 
     // ---------- Setup awal ----------
     startFresh() {
@@ -332,7 +352,7 @@
     },
     deleteKasbon(id) {
       const k = Store.data.kasbonEntries.find((x) => x.id === id); if (!k) return;
-      Store.mutate((d) => { d.kasbonEntries = d.kasbonEntries.filter((x) => x.id !== id); }, [['KASBON', id, 'DELETE', 'Hapus kasbon ' + id]]);
+      Store.mutate((d) => { d.kasbonEntries = d.kasbonEntries.filter((x) => x.id !== id); Store._tomb(d, 'kb', id); }, [['KASBON', id, 'DELETE', 'Hapus kasbon ' + id]]);
       Store.toast('Kasbon ' + k.customerName + ' dihapus.');
     },
 
@@ -360,7 +380,7 @@
     },
     deleteProduct(id) {
       const p = Store.product(id); if (!p) return;
-      Store.mutate((d) => { d.products = d.products.filter((x) => x.id !== id); }, [['PRODUCT', id, 'DELETE', 'Hapus produk ' + p.name]]);
+      Store.mutate((d) => { d.products = d.products.filter((x) => x.id !== id); Store._tomb(d, 'prod', id); }, [['PRODUCT', id, 'DELETE', 'Hapus produk ' + p.name]]);
       Store.toast('Produk ' + p.name + ' dihapus.');
     },
     _logSO(d, p, before, after) {
@@ -397,8 +417,8 @@
       const e = Store.data.stockEntries.find((x) => x.id === id); if (!e) return;
       Store.mutate((d) => {
         if (e.kind === 'IN') e.lines.forEach((l) => { const p = d.products.find((x) => x.id === l.productId); if (p) p.stock = Math.max(0, p.stock - l.quantity); });
-        if (e.txId) d.transactions = d.transactions.filter((t) => t.id !== e.txId);
-        d.stockEntries = d.stockEntries.filter((x) => x.id !== id);
+        if (e.txId) { d.transactions = d.transactions.filter((t) => t.id !== e.txId); Store._tomb(d, 'tx', e.txId); }
+        d.stockEntries = d.stockEntries.filter((x) => x.id !== id); Store._tomb(d, 'stk', id);
       }, [['STOCK', id, 'DELETE', 'Hapus riwayat stok ' + id]]);
       Store.toast(e.kind === 'IN' ? 'Riwayat dihapus, stok dikembalikan.' : 'Riwayat SO dihapus.');
     },
@@ -437,14 +457,14 @@
       Store.toast('Koreksi transaksi berhasil disimpan.');
     },
     deleteTx(id) {
-      Store.mutate((d) => { d.transactions = d.transactions.filter((t) => t.id !== id); }, [['TX', id, 'DELETE', 'Hapus transaksi ' + id]]);
+      Store.mutate((d) => { d.transactions = d.transactions.filter((t) => t.id !== id); Store._tomb(d, 'tx', id); }, [['TX', id, 'DELETE', 'Hapus transaksi ' + id]]);
       Store.toast('Transaksi dihapus dari buku kas.');
     },
 
     // ---------- Pengaturan ----------
     setTheme(t) { Store.settings.theme = t; Store.persist(); Store.emit(); },
     saveSyncConfig(url, token, auto) {
-      Store.settings.syncUrl = (url || '').trim(); Store.settings.syncToken = (token || '').trim(); Store.settings.autoSync = !!auto;
+      Store.settings.syncUrl = (url || '').trim(); Store.settings.syncToken = (token || '').trim(); 
       Store.persist(true); Store.emit();
     },
     saveRates(r1, r2) {
@@ -477,7 +497,8 @@
       Store.data = {
         products: p.products.length ? p.products : Store.data.products,
         monitors: p.monitors.length ? p.monitors : (Store.data.monitors.length ? Store.data.monitors : C.starterMonitors()),
-        transactions: p.transactions, kasbonEntries: p.kasbonEntries, archiveEntries: p.archiveEntries, stockEntries: p.stockEntries || []
+        transactions: p.transactions, kasbonEntries: p.kasbonEntries, archiveEntries: p.archiveEntries, stockEntries: p.stockEntries || [],
+        deleted: p.deleted || [], monthSummaries: p.monthSummaries || []
       };
       if (p.settings) {
         if (+p.settings.ratePs3 > 0) Store.settings.ratePs3 = +p.settings.ratePs3;
@@ -508,17 +529,17 @@
 
   // ---------- Sinkronisasi Google Apps Script ----------
   const Sync = {
-    busy: false, queued: false, timer: null, poll: null,
+    busy: false, queued: false, timer: null, poll: null, everOk: false,
     configured() { return !!(Store.settings.syncUrl && Store.settings.syncToken); },
     status(state, message) {
       Store.sync = { state, message };
-      if (state === 'ok') { Store.meta.lastSyncMillis = Date.now(); Store.meta.lastSyncStatus = message; Store.persist(); }
+      if (state === 'ok') { Sync.everOk = true; Store.meta.lastSyncMillis = Date.now(); Store.meta.lastSyncStatus = message; Store.persist(); }
       Store.emit();
     },
     schedule() {
-      if (!Sync.configured() || !Store.settings.autoSync) return;
+      if (!Sync.configured()) return;
       clearTimeout(Sync.timer);
-      Sync.timer = setTimeout(() => Sync.run(), 2500);
+      Sync.timer = setTimeout(() => Sync.run(), 1500);
     },
     async _fetchJson(url, opts) {
       const ctrl = new AbortController();
@@ -553,74 +574,95 @@
       const json = await Sync._fetchJson(Store.settings.syncUrl, {
         method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body)
       });
-      Store.meta.revision = Math.trunc(+json.revision || Store.meta.revision + 1);
+      if (json.conflict) { const e = new Error('Server berubah saat mengirim'); e.conflict = true; throw e; }
+      if (json.revision == null) throw new Error('Server tidak mengonfirmasi penyimpanan (Apps Script lama? Tempel Code.gs terbaru dan deploy ulang).');
+      Store.meta.revision = Math.trunc(+json.revision);
       Store.meta.outbox = Store.meta.outbox.slice(events.length);
       if (Store.meta.mutations === snapshot) Store.meta.dirty = false;
       Store.persist(true);
       return json;
     },
-    /** Satu putaran: tarik dulu, lalu dorong kalau ada perubahan lokal. */
+    /** Satu putaran: tarik dulu, gabungkan kalau berbeda, lalu dorong. Server menolak kalau revisi sudah berubah (CAS), maka diulang. */
     async run(opts) {
       opts = opts || {};
       if (!Sync.configured()) { if (opts.manual) Store.toast('Isi URL Apps Script dan token dulu di Menu.'); return; }
       if (Sync.busy) { Sync.queued = true; return; }
-      if (Store.conflict) return;
       Sync.busy = true;
       Sync.status('syncing', 'Menyinkronkan...');
       try {
-        const remote = await Sync.pull();
-        if (!Store.meta.dirty) {
-          if (!Store.meta.initialized || remote.revision !== Store.meta.revision) {
-            if (!Store.modalOpen || opts.manual) {
-              if (remote.isEmpty && Store.meta.initialized) { /* server kosong, data lokal dipertahankan */ }
-              else Store.applyPayload(remote);
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const remote = await Sync.pull();
+          if (!Store.meta.dirty) {
+            if (!Store.meta.initialized || remote.revision !== Store.meta.revision) {
+              if (!Store.modalOpen || opts.manual) {
+                if (remote.isEmpty && Store.meta.initialized) { /* server kosong, data lokal dipertahankan */ }
+                else Store.applyPayload(remote);
+              }
             }
+            Store.persist(true);
+            Sync.status('ok', 'Tersinkron · Rev ' + Store.meta.revision);
+            return;
           }
-          Store.persist(true);
-          Sync.status('ok', 'Tersinkron · Rev ' + Store.meta.revision);
-        } else if (remote.isEmpty || remote.revision === Store.meta.revision) {
-          const r = await Sync.push();
-          Sync.status('ok', 'Tersinkron · Rev ' + Store.meta.revision + ' (' + (r.message || 'terkirim') + ')');
-        } else {
-          Store.conflict = { remote };
-          Sync.status('conflict', 'Data di server lebih baru dari data HP ini.');
+          let note = 'terkirim';
+          if (!remote.isEmpty && remote.revision !== Store.meta.revision) {
+            Store.data = Object.assign({}, Store.data, C.mergeUnion(Store.data, remote));
+            Store.meta.revision = remote.revision; Store.persist(true);
+            note = 'digabung dengan data terbaru';
+          }
+          try {
+            const r = await Sync.push();
+            Sync.status('ok', 'Tersinkron · Rev ' + Store.meta.revision + ' (' + (r.message || note) + ')');
+            return;
+          } catch (e) { if (!e.conflict) throw e; }
         }
+        throw new Error('Server terus berubah. Coba lagi sebentar.');
       } catch (e) {
         Sync.status(e.offline ? 'offline' : 'error', e.message);
       } finally {
-        Sync.busy = false;
+        Sync.busy = false; Store.emit();
         if (Sync.queued) { Sync.queued = false; Sync.schedule(); }
       }
     },
-    async resolveConflict(choice) {
-      const c = Store.conflict; if (!c) return;
-      Store.conflict = null;
-      try {
-        if (choice === 'server') {
-          Store.meta.dirty = false; Store.meta.outbox = [];
-          Store.applyPayload(c.remote);
-        } else {
-          if (choice === 'merge') {
-            const merged = C.mergeUnion(Store.data, c.remote);
-            Store.data = Object.assign({}, Store.data, merged);
-          }
-          Store.meta.revision = c.remote.revision;   // sadar revisi server terbaru, lalu timpa/gabung
-          Sync.busy = true; Sync.status('syncing', 'Mengirim...');
-          const r = await Sync.push();
-          Sync.status('ok', 'Tersinkron · Rev ' + Store.meta.revision + ' (' + (r.message || 'terkirim') + ')');
-        }
-      } catch (e) { Sync.status(e.offline ? 'offline' : 'error', e.message); }
-      finally { Sync.busy = false; Store.persist(true); Store.emit(); }
+    /** Arsipkan bulan-bulan lama ke tab Sheets "Arsip_YYYY-MM". Data lokal baru dihapus setelah server mengonfirmasi jumlahnya. */
+    async archiveOld(keepDays) {
+      const plan = C.planArchive(Store.data.transactions, Date.now(), keepDays || 60);
+      if (!plan.length) return 'Tidak ada bulan yang perlu diarsipkan.';
+      await Sync.run({ manual: true });
+      if (Store.sync.state !== 'ok' || Store.meta.dirty) throw new Error('Sinkron dulu sampai hijau sebelum mengarsipkan.');
+      for (const g of plan) {
+        const json = await Sync._fetchJson(Store.settings.syncUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'archive_put', token: Store.settings.syncToken, month: g.month, txs: g.txs }) });
+        if (!json.ok || json.count !== g.txs.length) throw new Error('Server belum mengonfirmasi arsip ' + g.month + '. Tidak ada data yang dihapus.');
+      }
+      Store.mutate((d) => {
+        plan.forEach((g) => {
+          const ids = new Set(g.txs.map((t) => t.id));
+          d.transactions = d.transactions.filter((t) => !ids.has(t.id));
+          d.monthSummaries = C.addMonthSummary(d.monthSummaries || [], C.summarizeMonth(g.month, g.txs));
+          g.txs.forEach((t) => Store._tomb(d, 'tx', t.id));
+        });
+      }, plan.map((g) => ['ARCHIVE', g.month, 'ARCHIVE', 'Arsip ' + g.month + ' (' + g.txs.length + ' transaksi)']));
+      return 'Diarsipkan: ' + plan.map((g) => g.month + ' (' + g.txs.length + ')').join(', ') + '. Saldo tetap sama.';
     },
     start() {
-      const go = () => { if (Sync.configured() && Store.settings.autoSync) Sync.run(); };
+      const go = () => { if (Sync.configured()) Sync.run(); };
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') go(); else Store.persist(true); });
-      window.addEventListener('online', go);
+      window.addEventListener('online', () => { Store.offlineOverride = false; go(); });
       window.addEventListener('pagehide', () => Store.persist(true));
-      Sync.poll = setInterval(() => { if (document.visibilityState === 'visible') go(); }, 45000);
+      let n = 0;
+      Sync.poll = setInterval(() => { n++; if (document.visibilityState !== 'visible') return; if (Store.lock() || n % 3 === 0) go(); }, 15000);
       go();
     }
   };
+
+  window.addEventListener('error', (e) => {
+    const m = String((e && e.message) || ''); if (/ResizeObserver/i.test(m)) return;
+    Store.runtimeError = 'Kesalahan: ' + m; Store.emit();
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    const r = e && e.reason; if (r && r.locked) return;
+    Store.runtimeError = 'Kesalahan: ' + String((r && r.message) || r); Store.emit();
+  });
 
   root.AlifiaStore = Store;
   root.AlifiaSync = Sync;
