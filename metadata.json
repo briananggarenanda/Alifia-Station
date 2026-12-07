@@ -1,6 +1,0 @@
-{
-  "name": "Alifia Station",
-  "description": "Aplikasi kasir, rental 6 monitor, stok 20 produk, buku kas, koreksi transaksi, dan cadangan sinkronisasi Google Sheets dengan tema Rental Neon.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
