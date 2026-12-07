@@ -52,10 +52,12 @@
       menu: ['Pengaturan', 'Alifia Station Web v1.0 · Minimalist UI']
     };
     const t = S.meta.initialized ? titles[ui.tab] : ['Alifia Station', 'Setup awal'];
-    const state = !Y.configured() ? '' : st.state === 'idle' && S.meta.dirty ? 'syncing' : st.state;
+    const dirty = S.meta.dirty;
+    const state = !Y.configured() ? '' : st.state === 'idle' ? (dirty ? 'pending' : 'ok') : st.state === 'ok' && dirty ? 'pending' : st.state;
+    const syncLabel = { '': 'Atur sync', ok: 'Tersinkron', pending: 'Menunggu', syncing: 'Sinkron...', offline: 'Offline', error: 'Gagal sync', conflict: 'Konflik' }[state] || 'Sync';
     $('#top').innerHTML = '<div class="ttl"><h1>' + esc(t[0]) + '</h1><p>' + esc(t[1]) + '</p></div>' +
       (S.meta.initialized ? '<button class="rbtn" data-act="recap" aria-label="Rekap">' + IC.share + '</button>' : '') +
-      '<button class="rbtn" data-act="syncnow" aria-label="Sinkron">' + IC.sync + '<i class="' + esc(state) + '"></i></button>';
+      '<button class="spill ' + esc(state || 'none') + '" data-act="syncnow" aria-label="Sinkron">' + IC.sync + '<span>' + esc(syncLabel) + '</span></button>';
     document.body.dataset.theme = 'minimalis';
     $('#themeColor').content = '#f7f7f5';
   }
