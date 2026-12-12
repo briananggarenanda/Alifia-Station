@@ -349,6 +349,21 @@
       }, [['KASBON', id, 'SETTLE', 'Lunas kasbon ' + k.customerName + ' (' + method + ' Rp' + k.amount + ')']]);
       Store.toast('Kasbon ' + k.customerName + ' lunas (' + C.formatRupiah(k.amount) + ' · ' + method + ').');
     },
+    /** Lunaskan beberapa kasbon satu orang sekaligus: satu transaksi pemasukan dengan total, rinciannya di catatan. */
+    settleKasbonGroup(ids, method) {
+      const ks = Store.data.kasbonEntries.filter((x) => ids.includes(x.id) && !x.isSettled); if (!ks.length) return;
+      const now = Date.now(); const name = ks[0].customerName;
+      const amount = ks.reduce((a, k) => a + k.amount, 0), cost = ks.reduce((a, k) => a + (k.costAmount || 0), 0);
+      const tx = C.newTx({
+        timestampMillis: now, dateLabel: C.dateLabel(now), paymentMethod: method, category: 'Pelunasan Kasbon', title: 'Lunas Kasbon · ' + name,
+        note: ks.length + ' kasbon: ' + ks.map((k) => (k.note || k.title)).join('; '), amount, costAmount: cost
+      });
+      Store.mutate((d) => {
+        ks.forEach((k) => Object.assign(k, { isSettled: true, settledAtMillis: now, settledMethod: method }));
+        d.transactions.unshift(tx);
+      }, ks.map((k) => ['KASBON', k.id, 'SETTLE', 'Lunas kasbon ' + name + ' (' + method + ' Rp' + k.amount + ')']));
+      Store.toast('Kasbon ' + name + ' lunas semua (' + C.formatRupiah(amount) + ' · ' + method + ').');
+    },
     deleteKasbon(id) {
       const k = Store.data.kasbonEntries.find((x) => x.id === id); if (!k) return;
       Store.mutate((d) => { d.kasbonEntries = d.kasbonEntries.filter((x) => x.id !== id); Store._tomb(d, 'kb', id); }, [['KASBON', id, 'DELETE', 'Hapus kasbon ' + id]]);
