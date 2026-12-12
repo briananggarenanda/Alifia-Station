@@ -6,7 +6,7 @@
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const rp = C.formatRupiah;
 
-  const ui = { tab: 'home', kasTab: 'kas', period: 'HARI', stokTab: 'stok', sinFilter: 'Semua', kasDate: '', stokFilter: 'Semua', kasFilter: 'Semua', selBucket: null, search: '', stokSearch: '', modalFn: null, kasirCat: 'Semua', showSettled: false };
+  const ui = { tab: 'home', kasTab: 'kas', period: 'HARI', stokTab: 'stok', sinFilter: 'Semua', kasDate: '', stokFilter: 'Semua', kasFilter: 'Semua', selBucket: null, search: '', stokSearch: '', modalFn: null, kasirCat: 'Semua', showSettled: false, kbOpen: {} };
 
   const NAV = [['home', '🎮', 'Beranda'], ['kasir', '🛒', 'Kasir'], ['stok', '📦', 'Stok'], ['kas', '📒', 'Buku Kas'], ['menu', '⚙️', 'Menu']];
   const CATS = ['Rental', 'Kasir', 'Lainnya', 'Belum dirinci'];
@@ -363,13 +363,41 @@
   function viewKasbon() {
     const open = S.data.kasbonEntries.filter((k) => !k.isSettled).sort((a, b) => b.createdAtMillis - a.createdAtMillis);
     const done = S.data.kasbonEntries.filter((k) => k.isSettled).sort((a, b) => b.settledAtMillis - a.settledAtMillis).slice(0, 30);
-    const card = (k) => '<div class="li"><div class="row between"><div class="grow"><b>' + esc(k.customerName) + '</b><div class="small muted">' + esc(k.title) + ' · ' + esc(C.displayDateTime(k.createdAtMillis)) + '</div>' +
+    const flat = (k) => '<div class="li"><div class="row between"><div class="grow"><b>' + esc(k.customerName) + '</b><div class="small muted">' + esc(k.title) + ' · ' + esc(C.displayDateTime(k.createdAtMillis)) + '</div>' +
       (k.note ? '<div class="small muted">' + esc(k.note) + '</div>' : '') + '</div><b>' + rp(k.amount) + '</b></div>' +
-      (k.isSettled ? '<div class="small ok">Lunas ' + esc(k.settledMethod) + ' · ' + esc(C.displayDateTime(k.settledAtMillis)) + '</div>' :
-        '<div class="row" style="margin-top:6px"><button class="sm p" data-act="settle" data-id="' + esc(k.id) + '" data-v="TUNAI">Lunas Tunai</button><button class="sm" data-act="settle" data-id="' + esc(k.id) + '" data-v="QRIS">Lunas QRIS</button><button class="sm o bad" data-act="delkasbon" data-id="' + esc(k.id) + '">Hapus</button></div>') + '</div>';
+      '<div class="small ok">Lunas ' + esc(k.settledMethod) + ' · ' + esc(C.displayDateTime(k.settledAtMillis)) + '</div></div>';
+    // satukan peminjam dengan nama sama (tidak peduli huruf besar/kecil dan spasi)
+    const groups = new Map();
+    open.forEach((k) => {
+      const key = String(k.customerName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (!groups.has(key)) groups.set(key, { key, name: String(k.customerName || '').trim() || 'Tanpa nama', items: [] });
+      groups.get(key).items.push(k);
+    });
+    const list = Array.from(groups.values()).map((g) => Object.assign(g, { total: g.items.reduce((a, k) => a + k.amount, 0), last: g.items[0].createdAtMillis }))
+      .sort((a, b) => b.last - a.last);
+    const dayKey = (ms) => C.dateLabel(ms);
+    const groupCard = (g) => {
+      const isOpen = !!ui.kbOpen[g.key];
+      const ids = g.items.map((k) => k.id).join(',');
+      let body = '';
+      if (isOpen) {
+        const days = new Map();
+        g.items.forEach((k) => { const d = dayKey(k.createdAtMillis); if (!days.has(d)) days.set(d, []); days.get(d).push(k); });
+        body = '<div class="kbbody">' + Array.from(days.entries()).map(([d, ks]) => {
+          const sub = ks.reduce((a, k) => a + k.amount, 0);
+          return '<div class="kbday"><div class="row between small"><b>' + esc(C.displayDateTime(ks[0].createdAtMillis).split(' · ')[0]) + '</b><b>' + rp(sub) + '</b></div>' +
+            ks.map((k) => '<div class="kbline"><div class="row between"><div class="grow small">' + esc(C.timeOnly ? C.timeOnly(k.createdAtMillis) : '') + ' · ' + esc(k.note || k.title) + '</div><span class="small"><b>' + rp(k.amount) + '</b></span></div>' +
+              '<div class="row" style="gap:6px;margin-top:4px"><button class="sm" data-act="settle" data-id="' + esc(k.id) + '" data-v="TUNAI">Lunas Tunai</button><button class="sm" data-act="settle" data-id="' + esc(k.id) + '" data-v="QRIS">Lunas QRIS</button><button class="sm o bad" data-act="delkasbon" data-id="' + esc(k.id) + '">Hapus</button></div></div>').join('') + '</div>';
+        }).join('') +
+          '<div class="row between kbtotal"><b>Total ' + esc(g.name) + '</b><b class="warn">' + rp(g.total) + '</b></div>' +
+          '<div class="row" style="margin-top:8px"><button class="sm p" data-act="settlegrp" data-ids="' + esc(ids) + '" data-v="TUNAI">Lunas semua Tunai</button><button class="sm" data-act="settlegrp" data-ids="' + esc(ids) + '" data-v="QRIS">Lunas semua QRIS</button></div></div>';
+      }
+      return '<div class="li kbgrp"><div class="row between" data-act="kbtoggle" data-k="' + esc(g.key) + '" style="cursor:pointer"><div class="grow"><b>' + esc(g.name) + '</b><div class="small muted">' + g.items.length + ' kasbon · terakhir ' + esc(C.displayDateTime(g.last)) + '</div></div>' +
+        '<div style="text-align:right"><b>' + rp(g.total) + '</b><div class="small muted">' + (isOpen ? '▲ tutup' : '▼ rincian') + '</div></div></div>' + body + '</div>';
+    };
     const total = open.reduce((a, k) => a + k.amount, 0);
-    return '<div class="card"><div class="row between"><b>Belum lunas (' + open.length + ')</b><b class="warn">' + rp(total) + '</b></div>' + (open.map(card).join('') || '<p class="muted">Tidak ada kasbon. 🎉</p>') + '</div>' +
-      (done.length ? '<div class="card"><b>Sudah lunas</b>' + done.map(card).join('') + '</div>' : '');
+    return '<div class="card"><div class="row between"><b>Belum lunas (' + list.length + ' orang · ' + open.length + ' kasbon)</b><b class="warn">' + rp(total) + '</b></div>' + (list.map(groupCard).join('') || '<p class="muted">Tidak ada kasbon. 🎉</p>') + '</div>' +
+      (done.length ? '<div class="card"><b>Sudah lunas</b>' + done.map(flat).join('') + '</div>' : '');
   }
   function viewStat() {
     const ins = C.computeInsights(S.data.monitors, S.data.products, S.data.transactions);
@@ -566,6 +594,9 @@
     deltx: (d) => openModal('<h2>Hapus transaksi?</h2><p>Tidak bisa dibatalkan.</p><button class="d full" data-act="dodeltx" data-id="' + esc(d.id) + '">Hapus</button><button class="full o" style="margin-top:8px" data-act="close">Batal</button>'),
     dodeltx: (d) => { S.deleteTx(d.id); closeModal(); },
     settle: (d) => S.settleKasbon(d.id, d.v),
+    settlegrp: (d) => openModal('<h2>Lunaskan semua?</h2><p>Semua kasbon orang ini dilunasi sekaligus (' + esc(d.v) + ') jadi satu pemasukan.</p><button class="p full" data-act="dosettlegrp" data-ids="' + esc(d.ids) + '" data-v="' + esc(d.v) + '">Ya, lunas semua</button><button class="full o" style="margin-top:8px" data-act="close">Batal</button>'),
+    dosettlegrp: (d) => { S.settleKasbonGroup(d.ids.split(','), d.v); closeModal(); },
+    kbtoggle: (d) => { ui.kbOpen[d.k] = !ui.kbOpen[d.k]; render(); },
     delkasbon: (d) => openModal('<h2>Hapus kasbon?</h2><button class="d full" data-act="dodelkb" data-id="' + esc(d.id) + '">Hapus</button><button class="full o" style="margin-top:8px" data-act="close">Batal</button>'),
     dodelkb: (d) => { S.deleteKasbon(d.id); closeModal(); },
     recap: () => {
