@@ -182,3 +182,13 @@ test('arsip bulanan: saldo total tetap sama setelah transaksi lama diarsipkan', 
   ['cashIn', 'qrisIn', 'expense', 'cogs', 'cashDrawer', 'qrisBalance', 'profit', 'exchangeTotal'].forEach((k) => assert.equal(after[k], before[k], k));
   assert.equal(C.normalizePayload({ monthSummaries: months }).monthSummaries[0].month, '2026-09');
 });
+
+test('rekap WA mengikuti tanggal yang dipilih', () => {
+  const C = require('../js/core.js');
+  const mk = (d, o) => C.newTx(Object.assign({ timestampMillis: new Date(2026, 11, d, 13).getTime(), type: 'INCOME', paymentMethod: 'TUNAI', category: 'Kasir', amount: 10000 }, o));
+  const state = { transactions: [mk(10), mk(10, { amount: 5000, paymentMethod: 'QRIS' }), mk(12, { amount: 7000 })], kasbonEntries: [], monitors: [], products: [] };
+  const r10 = C.buildRecap(state, {}, new Date(2026, 11, 10, 12).getTime());
+  assert.match(r10, /Tanggal: 2026-12-10/); assert.match(r10, /Tunai Masuk : Rp10\.000/); assert.match(r10, /QRIS Masuk  : Rp5\.000/);
+  const r12 = C.buildRecap(state, {}, new Date(2026, 11, 12, 12).getTime());
+  assert.match(r12, /Tunai Masuk : Rp7\.000/); assert.match(r12, /QRIS Masuk  : Rp0/);
+});

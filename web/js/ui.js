@@ -184,11 +184,12 @@
       ['TUNAI', 'QRIS', 'SPLIT', 'KASBON'].map((m, i) => '<button class="chip ' + (i === 0 ? 'on' : '') + '" data-act="pm" data-v="' + m + '">' + m + '</button>').join('') + '</div>' +
       '<div id="pm_split" hidden><label>Bagian tunai (sisanya QRIS)</label><input id="pm_cash" type="number" inputmode="numeric" min="0" max="' + total + '" placeholder="0"></div>' +
       '<div id="pm_kas" hidden><label>Nama peminjam kasbon</label><input id="pm_name" placeholder="' + esc(opts.defaultName || 'Nama') + '" value="' + esc(opts.defaultName || '') + '"></div>' +
-      '<label>Catatan (opsional)</label><input id="pm_note" placeholder="Catatan">';
+      '<label>Catatan (opsional)</label><input id="pm_note" placeholder="Catatan">' +
+      '<label>Tanggal transaksi</label><input id="pm_date" type="date" max="' + C.dateLabel(Date.now()) + '" value="' + C.dateLabel(Date.now()) + '">';
   }
   function readPay() {
     const on = document.querySelector('#pm .chip.on');
-    return { method: on ? on.dataset.v : 'TUNAI', splitCash: num('pm_cash'), kasbonName: val('pm_name'), note: val('pm_note') };
+    return { method: on ? on.dataset.v : 'TUNAI', splitCash: num('pm_cash'), kasbonName: val('pm_name'), note: val('pm_note'), whenMillis: dateInputToMillis(val('pm_date')) };
   }
 
   function checkoutModal(id) {
@@ -437,7 +438,7 @@
       '<label>Keterangan</label><input id="m_title" placeholder="' + (ex ? 'Tukar Cash' : type === 'EXPENSE' ? 'Pengeluaran' : 'Pemasukan') + '">' +
       (ex ? '' : '<label>Metode</label><div class="chips" id="m_pm"><button class="chip on" data-act="mpm" data-v="TUNAI">TUNAI</button><button class="chip" data-act="mpm" data-v="QRIS">QRIS</button></div>' +
         '<label>Kategori</label><select id="m_cat">' + CATS.map((c) => '<option>' + esc(c) + '</option>').join('') + '</select>') +
-      '<label>Catatan</label><input id="m_note"><button class="p full" style="margin-top:14px" data-act="savemanual" data-v="' + type + '">Simpan</button><button class="full o" style="margin-top:8px" data-act="close">Batal</button>');
+      '<label>Catatan</label><input id="m_note"><label>Tanggal</label><input id="m_date" type="date" max="' + C.dateLabel(Date.now()) + '" value="' + C.dateLabel(Date.now()) + '"><button class="p full" style="margin-top:14px" data-act="savemanual" data-v="' + type + '">Simpan</button><button class="full o" style="margin-top:8px" data-act="close">Batal</button>');
   }
   function txModal(id) {
     const t = S.data.transactions.find((x) => x.id === id); if (!t) return;
@@ -447,7 +448,7 @@
       (ex ? '' : '<label>Jenis</label><select id="c_type"><option value="INCOME"' + (t.type === 'INCOME' ? ' selected' : '') + '>Pemasukan</option><option value="EXPENSE"' + (t.type === 'EXPENSE' ? ' selected' : '') + '>Pengeluaran</option></select>' +
         '<label>Metode</label><select id="c_pm"><option' + (t.paymentMethod === 'TUNAI' ? ' selected' : '') + '>TUNAI</option><option' + (t.paymentMethod === 'QRIS' ? ' selected' : '') + '>QRIS</option></select>' +
         '<label>Kategori</label><input id="c_cat" value="' + esc(t.category) + '">') +
-      '<label>Catatan</label><input id="c_note" value="' + esc(t.note) + '"><label>Alasan koreksi</label><input id="c_reason" value="' + esc(t.correctionReason) + '">' +
+      '<label>Catatan</label><input id="c_note" value="' + esc(t.note) + '"><label>Alasan koreksi</label><input id="c_reason" value="' + esc(t.correctionReason) + '"><label>Tanggal</label><input id="c_date" type="date" value="' + C.dateLabel(t.timestampMillis) + '">' +
       '<button class="p full" style="margin-top:14px" data-act="savetx" data-id="' + esc(id) + '">Simpan koreksi</button><button class="full o bad" style="margin-top:8px" data-act="deltx" data-id="' + esc(id) + '">Hapus transaksi</button><button class="full o" style="margin-top:8px" data-act="close">Tutup</button>');
   }
 
@@ -586,11 +587,11 @@
     savemanual: (d) => {
       const pm = document.querySelector('#m_pm .chip.on');
       if (!(num('m_amt') > 0)) { toastShow('Nominal harus lebih dari 0.'); return; }
-      S.recordManualTx({ type: d.v, amount: num('m_amt'), title: val('m_title'), note: val('m_note'), method: pm ? pm.dataset.v : 'TUNAI', category: ($('#m_cat') || {}).value || 'Belum dirinci' }); closeModal();
+      S.recordManualTx({ type: d.v, amount: num('m_amt'), title: val('m_title'), note: val('m_note'), method: pm ? pm.dataset.v : 'TUNAI', category: ($('#m_cat') || {}).value || 'Belum dirinci', whenMillis: dateInputToMillis(val('m_date')) }); closeModal();
     },
     tx: (d) => txModal(d.id),
     savetx: (d) => { const t = S.data.transactions.find((x) => x.id === d.id); const ex = t.type === 'EXCHANGE';
-      S.correctTx(d.id, { type: ex ? 'EXCHANGE' : val('c_type'), method: ex ? 'QRIS' : val('c_pm'), category: ex ? 'Tukar Cash' : val('c_cat') || t.category, title: val('c_title'), note: val('c_note'), amount: num('c_amt'), reason: val('c_reason') }); closeModal(); },
+      S.correctTx(d.id, { type: ex ? 'EXCHANGE' : val('c_type'), method: ex ? 'QRIS' : val('c_pm'), category: ex ? 'Tukar Cash' : val('c_cat') || t.category, title: val('c_title'), note: val('c_note'), amount: num('c_amt'), reason: val('c_reason'), whenMillis: val('c_date') && val('c_date') !== C.dateLabel(t.timestampMillis) ? dateInputToMillis(val('c_date')) : 0 }); closeModal(); },
     deltx: (d) => openModal('<h2>Hapus transaksi?</h2><p>Tidak bisa dibatalkan.</p><button class="d full" data-act="dodeltx" data-id="' + esc(d.id) + '">Hapus</button><button class="full o" style="margin-top:8px" data-act="close">Batal</button>'),
     dodeltx: (d) => { S.deleteTx(d.id); closeModal(); },
     settle: (d) => S.settleKasbon(d.id, d.v),
@@ -600,8 +601,9 @@
     delkasbon: (d) => openModal('<h2>Hapus kasbon?</h2><button class="d full" data-act="dodelkb" data-id="' + esc(d.id) + '">Hapus</button><button class="full o" style="margin-top:8px" data-act="close">Batal</button>'),
     dodelkb: (d) => { S.deleteKasbon(d.id); closeModal(); },
     recap: () => {
+      const today = C.dateLabel(Date.now());
       const txt = C.buildRecap(S.data, S.settings, Date.now());
-      openModal('<h2>Rekap hari ini</h2><pre class="recap">' + esc(txt) + '</pre><div class="grid2"><button class="p" data-act="sharerecap">Kirim WhatsApp</button><button data-act="copyrecap">Salin</button></div><button class="full o" style="margin-top:8px" data-act="close">Tutup</button>');
+      openModal('<h2>Rekap WhatsApp</h2><label>Tanggal rekap</label><input id="recap_date" type="date" max="' + today + '" value="' + today + '"><pre class="recap" id="recap_pre">' + esc(txt) + '</pre><div class="grid2"><button class="p" data-act="sharerecap">Kirim WhatsApp</button><button data-act="copyrecap">Salin</button></div><button class="full o" style="margin-top:8px" data-act="close">Tutup</button>');
       ui.recapText = txt;
     },
     sharerecap: () => { window.open('https://wa.me/?text=' + encodeURIComponent(ui.recapText), '_blank'); },
@@ -692,6 +694,7 @@
   });
   document.addEventListener('change', (e) => {
     if (e.target.id === 'sin_pid') { const pr = S.product(e.target.value); const c = $('#sin_cost'); if (pr && c && !c.value) c.value = pr.buyPrice; return; }
+    if (e.target.id === 'recap_date') { const v = e.target.value || C.dateLabel(Date.now()); ui.recapText = C.buildRecap(S.data, S.settings, dateInputToMillis(v)); $('#recap_pre').textContent = ui.recapText; return; }
     if (e.target.id === 'kas_date') { ui.kasDate = e.target.value || ''; ui.selBucket = null; render(); return; }
     const f = e.target.files && e.target.files[0]; if (!f) return;
     if (e.target.id === 'restore_file') readFile(f, (t) => openModal('<h2>Pulihkan dari backup?</h2><p>Semua data di HP ini diganti isi file, lalu dikirim ke Sheets.</p><button class="d full" id="dorestore">Ya, pulihkan</button><button class="full o" style="margin-top:8px" data-act="close">Batal</button>', (m) => { $('#dorestore', m).onclick = () => { try { toastShow(S.restoreFromJson(t)); } catch (x) { toastShow('Gagal: ' + x.message); } closeModal(); }; }));

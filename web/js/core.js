@@ -420,9 +420,11 @@
     const today = buildPeriods(state.transactions, 'HARI', now)[0];
     const sum = computeSummary(state.transactions, state.kasbonEntries);
     const ins = computeInsights(state.monitors, state.products, state.transactions);
+    const dayKey = dateLabel(now);
+    const insDay = computeInsights(state.monitors, state.products, state.transactions.filter((t) => dateLabel(t.timestampMillis) === dayKey));
     const topTv = ins.topMonitors.find((m) => m.totalRevenue > 0);
     const topProd = ins.topProducts[0];
-    const peak = ins.peakHours.slice().sort((a, b) => b.revenue - a.revenue)[0];
+    const peak = insDay.peakHours.slice().sort((a, b) => b.revenue - a.revenue)[0];
     const L = [];
     L.push('*REKAP ALIFIA STATION*');
     L.push('Tanggal: ' + dateLabel(now));
