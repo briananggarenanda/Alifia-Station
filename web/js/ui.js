@@ -481,7 +481,7 @@
       '<div class="card"><h3>Pasang di HP</h3><p class="small muted"><b>iPhone (Safari):</b> tombol Bagikan › Tambah ke Layar Utama.<br><b>Android (Chrome):</b> menu ⋮ › Instal aplikasi / Tambahkan ke layar utama.<br>Alarm timer hanya bunyi saat aplikasi sedang terbuka.</p>' +
       '<button class="sm" data-act="notif">Aktifkan notifikasi</button></div>' +
       '<div class="card"><h3>Zona bahaya</h3><button class="d full" data-act="reset">Hapus data di HP ini</button><p class="small muted">Data di Google Sheets tidak ikut terhapus.</p></div>' +
-      '<p class="small muted" style="text-align:center">Alifia Station Web 1.0</p>';
+      '<p class="small muted" style="text-align:center">Alifia Station Web 1.1 · build 13 Des 2026</p>';
   }
 
   // ---------- Kunci transaksi (layar peringatan besar) ----------
@@ -709,7 +709,11 @@
     render();
     if (S.meta.initialized || (Y.configured() && S.settings.autoSync)) Y.start();
     else Y.start();
-    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+    if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+      const had = !!navigator.serviceWorker.controller; let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded && !S.modalOpen) { reloaded = true; location.reload(); } });
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
   });
   window.__alifia = { S, Y, C, ui };
 })();
