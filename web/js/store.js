@@ -222,7 +222,7 @@
     },
     /** Catat pembayaran (TUNAI / QRIS / SPLIT / KASBON). Tiap bagian (rental, kasir) jadi catatan kas sendiri dengan kategorinya. */
     _recordSale(o) {
-      const now = Date.now();
+      const now = o.whenMillis || Date.now();
       const items = o.items || [];
       const parts = o.parts.filter((p) => p.amount > 0);
       const total = parts.reduce((a, p) => a + p.amount, 0);
@@ -285,7 +285,7 @@
         });
       }
       Store._recordSale({
-        method: o.method, splitCash: o.splitCash, kasbonName: o.kasbonName, items: orders, parts, monitorId: m.monitorId,
+        whenMillis: o.whenMillis, method: o.method, splitCash: o.splitCash, kasbonName: o.kasbonName, items: orders, parts, monitorId: m.monitorId,
         kasbonTitle: 'Rental ' + m.name + ' ' + m.consoleType + (orders.length ? ' + Kasir' : ''), defaultDebtor: customer || 'Pelanggan ' + m.name,
         afterSale: () => { Store._resetMonitor(m); m.totalSessions += 1; m.totalRevenue += rentalFee + ordersTotal; }
       });
@@ -315,7 +315,7 @@
       const qty = items.reduce((a, i) => a + i.quantity, 0);
       const itemText = items.map((i) => i.quantity + 'x ' + C.orderTitle(i)).join(', ');
       Store._recordSale({
-        method: o.method, splitCash: o.splitCash, kasbonName: o.kasbonName, items, defaultDebtor: 'Pelanggan Kasir', kasbonTitle: 'Kasir · ' + qty + ' item',
+        whenMillis: o.whenMillis, method: o.method, splitCash: o.splitCash, kasbonName: o.kasbonName, items, defaultDebtor: 'Pelanggan Kasir', kasbonTitle: 'Kasir · ' + qty + ' item',
         parts: [{ title: 'Kasir · ' + qty + ' item', category: 'Kasir', amount: Store.cartTotal(), cost: items.reduce((a, i) => a + C.orderTotalCost(i), 0),
           note: [itemText, (o.note || '').trim()].filter(Boolean).join(' · ') }]
       });
@@ -457,6 +457,7 @@
         type: o.type, paymentMethod: isEx ? 'QRIS' : o.method, category: isEx ? 'Tukar Cash' : o.category,
         title: (o.title || '').trim() || defTitle, note: (o.note || '').trim(), amount
       });
+      if (o.whenMillis) { tx.timestampMillis = o.whenMillis; tx.dateLabel = C.dateLabel(o.whenMillis); }
       Store.mutate((d) => d.transactions.unshift(tx), [['TX', tx.id, 'UPSERT', tx.title + ' (Rp' + tx.amount + ')']]);
       Store.toast(isEx ? 'Tukar cash ' + C.formatRupiah(amount) + ' dicatat.' : 'Catatan kas disimpan (' + C.formatRupiah(amount) + ').');
     },
@@ -467,6 +468,7 @@
           type: f.type, paymentMethod: f.method, category: f.category, title: (f.title || '').trim() || tx.title, note: (f.note || '').trim(),
           amount: Math.max(0, Math.trunc(+f.amount || 0)), isCorrected: true, correctionReason: (f.reason || '').trim() || 'Koreksi nominal/rincian'
         });
+        if (f.whenMillis && C.dateLabel(f.whenMillis) !== C.dateLabel(tx.timestampMillis)) { tx.timestampMillis = f.whenMillis; tx.dateLabel = C.dateLabel(f.whenMillis); }
       }, [['TX', id, 'UPSERT', tx.title + ' (Rp' + tx.amount + ')']]);
       Store.toast('Koreksi transaksi berhasil disimpan.');
     },
